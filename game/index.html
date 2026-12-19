@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>金色航线 · Golden Runway</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="scene-canvas"></canvas>
+    <canvas id="hud-canvas"></canvas>
+
+    <!-- 飞行中横幅提示 -->
+    <div id="banner-toast" class="hidden" aria-live="polite">
+      <div id="banner-title"></div>
+      <div id="banner-sub"></div>
+    </div>
+
+    <!-- 标题屏：选任务 -->
+    <section id="screen-title" class="overlay-screen">
+      <div class="title-panel">
+        <div class="title-badge">ARCHIPELAGO AIRMAIL SERVICE · DUSK SORTIE</div>
+        <h1 class="game-title">金色航线 <span class="title-en">GOLDEN RUNWAY</span></h1>
+        <p class="game-tagline">黄昏群岛间的螺旋桨邮机——守住速度、油门与下滑道，把每一封信安全送达。</p>
+
+        <div class="mission-grid" id="mission-cards">
+          <button class="mission-card selected" data-mission="rings" type="button">
+            <div class="mc-head">
+              <span class="mc-num">01</span>
+              <span class="mc-tag">航线穿环</span>
+            </div>
+            <h3>群岛邮环</h3>
+            <p>依次穿过 8 个金色空中信标环，绕飞翡翠群岛后对准跑道平稳降落。</p>
+            <div class="mc-best" id="best-rings">最佳成绩：尚无记录</div>
+          </button>
+
+          <button class="mission-card" data-mission="airdrop" type="button">
+            <div class="mc-head">
+              <span class="mc-num">02</span>
+              <span class="mc-tag">定点空投</span>
+            </div>
+            <h3>灯塔空投</h3>
+            <p>飞抵灯塔岛上空，在合适高度按空格投放降落伞补给箱，随后返航着陆。</p>
+            <div class="mc-best" id="best-airdrop">最佳成绩：尚无记录</div>
+          </button>
+
+          <button class="mission-card" data-mission="canyon" type="button">
+            <div class="mc-head">
+              <span class="mc-num">03</span>
+              <span class="mc-tag">低空峡谷</span>
+            </div>
+            <h3>琥珀峡谷</h3>
+            <p>低空穿行于岩壁峡谷与 7 个低空环之间，贴水面越低倍率越高，切忌擦壁。</p>
+            <div class="mc-best" id="best-canyon">最佳成绩：尚无记录</div>
+          </button>
+        </div>
+
+        <div class="controls-strip">
+          <div class="ctrl-item"><kbd>W / ↑</kbd> 推杆低头 · <kbd>S / ↓</kbd> 拉杆抬头 <span class="ctrl-note">(真实杆感)</span></div>
+          <div class="ctrl-item"><kbd>A / D</kbd> 或 <kbd>← / →</kbd> 滚转转弯</div>
+          <div class="ctrl-item"><kbd>Shift / R</kbd> 加油门 · <kbd>Ctrl / F</kbd> 减油门 · <kbd>0-9</kbd> 快设油门</div>
+          <div class="ctrl-item"><kbd>Space</kbd> 空投补给 / 地面刹车 · <kbd>C</kbd> 追尾/座舱 · <kbd>M</kbd> 静音 · <kbd>P</kbd> 暂停</div>
+        </div>
+
+        <div class="title-actions">
+          <button id="btn-launch" class="btn-primary" type="button">起飞执行任务 <span class="kbd-hint">ENTER</span></button>
+          <label class="toggle-chip">
+            <input type="checkbox" id="chk-mouse-yoke" />
+            <span>启用鼠标辅助转向</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="chk-invert-pitch" />
+            <span>反转俯仰 (↑抬头)</span>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 任务简报 -->
+    <section id="screen-briefing" class="overlay-screen hidden">
+      <div class="modal-card briefing-card">
+        <div class="modal-eyebrow" id="brief-code">MISSION 01</div>
+        <h2 id="brief-title">群岛邮环</h2>
+        <p class="brief-summary" id="brief-summary"></p>
+        <ul class="brief-checklist" id="brief-checklist"></ul>
+        <div class="modal-actions">
+          <button id="btn-brief-back" class="btn-secondary" type="button">返回选关</button>
+          <button id="btn-brief-start" class="btn-primary" type="button">推满油门起飞 <span class="kbd-hint">ENTER</span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 暂停 -->
+    <section id="screen-pause" class="overlay-screen hidden">
+      <div class="modal-card pause-card">
+        <div class="modal-eyebrow">FLIGHT PAUSED</div>
+        <h2>航程已暂停</h2>
+        <label class="pause-volume">音量 <input id="pause-volume" type="range" min="0" max="1" step="0.01" value="0.42"></label>
+        <div class="pause-controls">
+          <div><kbd>W / ↑</kbd> 低头 · <kbd>S / ↓</kbd> 抬头 · <kbd>A / D</kbd> 滚转</div>
+          <div><kbd>Shift / R</kbd> 加油门 · <kbd>Ctrl / F</kbd> 减油门 · <kbd>0-9</kbd> 油门档位</div>
+          <div><kbd>Space</kbd> 空投 / 刹车 · <kbd>C</kbd> 切换座舱视角 · <kbd>M</kbd> 静音</div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn-primary" type="button">继续飞行 <span class="kbd-hint">ESC</span></button>
+          <button id="btn-restart-pause" class="btn-secondary" type="button">重新出击</button>
+          <button id="btn-menu-pause" class="btn-secondary" type="button">返回主菜单</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 结算 -->
+    <section id="screen-debrief" class="overlay-screen hidden">
+      <div class="modal-card debrief-card">
+        <div class="debrief-header">
+          <div>
+            <div class="modal-eyebrow" id="debrief-eyebrow">SORTIE COMPLETE</div>
+            <h2 id="debrief-title">任务完成</h2>
+            <p id="debrief-reason" class="debrief-reason"></p>
+          </div>
+          <div class="rank-seal" id="debrief-rank">S</div>
+        </div>
+
+        <div class="debrief-detail">
+          <div class="score-table" id="debrief-rows"></div>
+          <figure class="route-card">
+            <figcaption>航迹记录 / FLIGHT TRACE</figcaption>
+            <canvas id="route-map" width="238" height="156"></canvas>
+          </figure>
+        </div>
+
+        <div class="debrief-total-row">
+          <div>
+            <div class="total-label">总得分 TOTAL SCORE</div>
+            <div class="best-badge" id="debrief-best-badge">历史最佳：0</div>
+          </div>
+          <div class="total-value" id="debrief-total">0</div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-retry" class="btn-primary" type="button">再飞一次 <span class="kbd-hint">ENTER</span></button>
+          <button id="btn-debrief-menu" class="btn-secondary" type="button">切换任务</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 缺少 Three.js 时的提示 -->
+    <section id="screen-error" class="overlay-screen hidden">
+      <div class="modal-card">
+        <div class="modal-eyebrow">DEPENDENCY CHECK</div>
+        <h2>未检测到 Three.js 运行库</h2>
+        <p class="debrief-reason">请将官方 UMD 版 <code>three.min.js</code> (r150+) 放置于 <code>game/vendor/three.min.js</code> 后刷新页面。</p>
+      </div>
+    </section>
+  </div>
+
+  <script src="./vendor/three.min.js"></script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
