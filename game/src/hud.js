@@ -66,6 +66,7 @@ export class FlightHUD {
     this._drawSystemsPanel(ctx, state, w, h);
     this._drawAttitudeIndicator(ctx, state, w, h);
     this._drawMissionPanel(ctx, objective, meta, w, h);
+    this._drawGatePopup(ctx, objective, w, h);
     this._drawAlerts(ctx, state, objective, w);
     if (objective?.kind === 'runway' && !state.onGround) this._drawPapi(ctx, state, w, h);
   }
@@ -533,6 +534,15 @@ export class FlightHUD {
     ctx.font = `600 10.5px ${MONO}`;
     ctx.fillText(objective ? objective.progressText : '', x0 + 14, y0 + 83);
 
+    // COMBO 计时条：14 秒内不穿环倍率清零，条越短越紧迫。
+    if (objective && objective.comboFrac > 0) {
+      const bw = pw - 28;
+      ctx.fillStyle = 'rgba(247, 237, 216, 0.18)';
+      ctx.fillRect(x0 + 14, y0 + 88, bw, 3);
+      ctx.fillStyle = objective.comboFrac < 0.3 ? HUD_COLORS.WARN : HUD_COLORS.AMBER;
+      ctx.fillRect(x0 + 14, y0 + 88, bw * objective.comboFrac, 3);
+    }
+
     const wx = WEATHER[meta.missionId] || WEATHER.rings;
     const windKt = Math.round(wx.speed * UNITS.MPS_TO_KNOTS);
     const camLabel = meta.cameraMode === 'cockpit' ? 'COCKPIT[C]' : 'CHASE[C]';
@@ -540,6 +550,34 @@ export class FlightHUD {
     ctx.fillStyle = 'rgba(247, 237, 216, 0.58)';
     ctx.font = `600 10px ${MONO}`;
     ctx.fillText(`WND ${wx.from}°/${windKt}KT · ${camLabel} ${soundLabel}`, x0 + 14, y0 + 102);
+  }
+
+  // 穿环得分飘字：环心正上方浮现 +分 与居中度，完美穿环加 PERFECT 牌。
+  _drawGatePopup(ctx, objective, w, h) {
+    const pop = objective ? objective.gatePopup : null;
+    if (!pop) return;
+    const t = pop.t;
+    const rise = Math.min(1, t / 0.25);
+    const fade = t > 1.1 ? Math.max(0, 1 - (t - 1.1) / 0.5) : 1;
+    const alpha = Math.min(rise, fade);
+    if (alpha <= 0) return;
+    const cx = w * 0.5;
+    const cy = h * 0.3 - rise * 14;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    if (pop.perfect) {
+      ctx.font = `700 15px ${MONO}`;
+      ctx.fillStyle = HUD_COLORS.GREEN;
+      ctx.fillText('PERFECT · 完美穿环', cx, cy - 26);
+    }
+    ctx.font = `700 30px ${MONO}`;
+    ctx.fillStyle = HUD_COLORS.AMBER;
+    ctx.fillText(`+${pop.score}`, cx, cy);
+    ctx.font = `600 11px ${MONO}`;
+    ctx.fillStyle = 'rgba(247, 237, 216, 0.85)';
+    ctx.fillText(`居中 ${Math.round(pop.precision * 100)}% · COMBO ×${pop.combo.toFixed(1)}`, cx, cy + 20);
+    ctx.restore();
   }
 
   // 目标标记：屏内画菱形框 + 距离牌，屏外画边缘箭头；另有风偏修正的 LEAD 点。

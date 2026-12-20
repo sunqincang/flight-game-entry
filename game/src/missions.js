@@ -181,6 +181,8 @@ export class MissionManager {
     this.predictedDist = null;
     this.nextPrediction = 0;
     this.combo = 1;
+    this.comboTimer = 0;
+    this.gatePopup = null;
     this.gateScore = 0;
     this.recorder = new FlightRecorder(0.45);
     this.previous = null;
@@ -216,6 +218,8 @@ export class MissionManager {
     this.dropRemaining = 3;
     this.nextPrediction = 0;
     this.combo = 1;
+    this.comboTimer = 0;
+    this.gatePopup = null;
     this.gateScore = 0;
     this.recorder = new FlightRecorder(0.45);
     this.previous = null;
@@ -288,6 +292,15 @@ export class MissionManager {
     this.elapsed += dt;
     this.pulseTime += dt;
     this.effects.update(dt);
+    // COMBO 计时：14 秒内没有穿环，倍率衰减回 ×1.0，逼飞行员保持节奏。
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 1;
+    }
+    if (this.gatePopup) {
+      this.gatePopup.t += dt;
+      if (this.gatePopup.t > 1.6) this.gatePopup = null;
+    }
     const p = flightState.position;
     this.recorder.record(p, dt);
     const notes = [];
@@ -327,7 +340,10 @@ export class MissionManager {
       const precision = clamp(1 - offset / active.radius, 0, 1);
       const mult = this.lowMultiplier(flightState);
       this.combo = precision >= 0.65 ? Math.min(2, this.combo + 0.2) : 1;
-      this.gateScore += Math.round((188 + precision * 190) * this.combo * mult);
+      this.comboTimer = 14;
+      const gained = Math.round((188 + precision * 190) * this.combo * mult);
+      this.gateScore += gained;
+      this.gatePopup = { score: gained, precision, combo: this.combo, perfect: precision >= 0.85, t: 0 };
       this.ringAccuracies.push(precision);
       if (this.missionId === 'canyon') this.canyonMultipliers.push(mult);
       active.passed = true;
@@ -420,6 +436,8 @@ export class MissionManager {
         label: `RING ${this.ringIndex + 1}/${this.rings.length}`,
         subLabel: this.missionId === 'canyon' ? `LOW ALT ×${this.currentCanyonBonus.toFixed(1)}` : 'NEXT GATE',
         progressText: `COMBO ×${this.combo.toFixed(1)} · GATE ${this.ringIndex + 1}/${this.rings.length}`,
+        comboFrac: this.combo > 1 ? Math.max(0, this.comboTimer / 14) : 0,
+        gatePopup: this.gatePopup,
       };
     }
 

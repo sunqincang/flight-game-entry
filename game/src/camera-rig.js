@@ -73,12 +73,12 @@ export class CameraRig {
     const fwd = this._forwardVector(state);
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
     this.mode = 'chase';
-    this.currentPos.copy(state.position).addScaledVector(fwd, -16.4).addScaledVector(right, 1.45);
-    this.currentPos.y += 4.7;
+    this.currentPos.copy(state.position).addScaledVector(fwd, -14.6).addScaledVector(right, 1.35);
+    this.currentPos.y += 4.2;
     this.currentLook.copy(state.position).lerp(target, 0.28);
     this.currentLook.y = state.position.y + 0.2;
     this.currentRoll = -state.bank * 0.17;
-    this.camera.fov = 59;
+    this.camera.fov = 57;
     this.camera.updateProjectionMatrix();
     this._applyToCamera(state.speed);
   }

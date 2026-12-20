@@ -70,7 +70,7 @@ export class AircraftRig {
     this.smokeTimer = 0;
     this.smokeParticles = [];
     this.cockpitMode = false;
-    this.trailLength = 22;
+    this.trailLength = 16;
     this.trails = [];
 
     this._buildAirframe();
@@ -296,7 +296,7 @@ export class AircraftRig {
       const cross = Math.sin(((y + 0.5) / 16) * Math.PI);
       for (let x = 0; x < 64; x++) {
         const u = x / 63; // 0 = 翼尖，1 = 尾端
-        const along = Math.pow(1 - u, 2.1) * Math.min(1, u * 10);
+        const along = Math.pow(1 - u, 2.6) * Math.min(1, u * 10);
         const idx = (y * 64 + x) * 4;
         img.data[idx] = 255;
         img.data[idx + 1] = 244;
@@ -359,7 +359,7 @@ export class AircraftRig {
     for (let i = 0; i < N; i++) {
       const h = tr.history[i];
       const frac = i / (N - 1);
-      const halfW = 0.1 + frac * 0.34;
+      const halfW = 0.14 + frac * 0.55;
       const base = i * 6;
       tr.positions[base + 0] = h.pos.x - h.sideVec.x * halfW;
       tr.positions[base + 1] = h.pos.y - h.sideVec.y * halfW;
