@@ -29,10 +29,10 @@ export function createSkyTexture() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  const sunGlow = ctx.createRadialGradient(340, 304, 6, 340, 304, 170);
+  const sunGlow = ctx.createRadialGradient(340, 304, 6, 340, 304, 195);
   sunGlow.addColorStop(0.0, 'rgba(255, 250, 224, 0.96)');
   sunGlow.addColorStop(0.16, 'rgba(255, 214, 128, 0.76)');
-  sunGlow.addColorStop(0.48, 'rgba(246, 138, 72, 0.30)');
+  sunGlow.addColorStop(0.48, 'rgba(246, 138, 72, 0.36)');
   sunGlow.addColorStop(1.0, 'rgba(246, 138, 72, 0.0)');
   ctx.fillStyle = sunGlow;
   ctx.fillRect(0, 0, 512, 512);

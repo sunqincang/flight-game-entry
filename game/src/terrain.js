@@ -433,7 +433,7 @@ export function createSkyRingMesh(radius = 22) {
     roughness: 0.3,
     metalness: 0.35,
   });
-  const torus = new THREE.Mesh(new THREE.TorusGeometry(radius, 1.35, 10, 32), outerMat);
+  const torus = new THREE.Mesh(new THREE.TorusGeometry(radius, 1.6, 10, 32), outerMat);
   group.add(torus);
 
   const haloMat = new THREE.MeshBasicMaterial({
@@ -443,10 +443,10 @@ export function createSkyRingMesh(radius = 22) {
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const halo = new THREE.Mesh(new THREE.RingGeometry(radius * 0.94, radius * 1.15, 32), haloMat);
+  const halo = new THREE.Mesh(new THREE.RingGeometry(radius * 0.94, radius * 1.22, 32), haloMat);
   group.add(halo);
 
-  const tickGeom = new THREE.BoxGeometry(1.4, 3.8, 2.2);
+  const tickGeom = new THREE.BoxGeometry(1.7, 4.6, 2.2);
   const tickMat = new THREE.MeshBasicMaterial({ color: 0xfff5d6 });
   for (let i = 0; i < 4; i++) {
     const ang = (i * Math.PI) / 2;
@@ -474,9 +474,9 @@ export function setSkyRingState(ringGroup, state) {
     ringGroup.visible = true;
     outerMat.color.setHex(PALETTE.RING_ACTIVE);
     outerMat.emissive.setHex(0xffa42e);
-    outerMat.emissiveIntensity = 0.95;
+    outerMat.emissiveIntensity = 1.25;
     haloMat.color.setHex(0xffe59b);
-    haloMat.opacity = 0.22;
+    haloMat.opacity = 0.3;
   } else if (state === 'upcoming') {
     ringGroup.visible = true;
     outerMat.color.setHex(PALETTE.RING_NEXT);
