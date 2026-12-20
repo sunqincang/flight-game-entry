@@ -31,7 +31,6 @@ export const WORLD = {
     X: 520,
     Z: -1250,
     Y: 26.0,
-    RADIUS: 58, // 空投靶区半径（评分半径另见 navigation.js）
   },
   CANYON: {
     CENTER_X: -940,
@@ -111,4 +110,4 @@ export const HUD_COLORS = {
   HORIZON_GROUND: '#6b472b',
 };
 
-export const STORAGE_KEY = 'golden_runway_best_v1'; // localStorage 里存各任务最佳成绩
+export const STORAGE_KEY = 'golden_runway_best_v2'; // localStorage 里存各任务最佳成绩

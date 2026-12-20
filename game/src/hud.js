@@ -3,6 +3,7 @@
 // 任务遥测与风、PAPI 下滑道指示、目标标记（含风偏修正的 LEAD 瞄准点）与告警条。
 // 数字读数窗用不透明遮罩盖住刻度带，避免半截数字探出（视觉干净的关键）。
 
+import { drawCockpit } from './cockpit.js';
 import { glideLights, WEATHER } from './navigation.js';
 import { UNITS, HUD_COLORS, FLIGHT } from './config.js';
 import { clamp } from './random.js';
@@ -58,6 +59,7 @@ export class FlightHUD {
     const vsFpm = state.verticalSpeed * UNITS.MPS_TO_FPM;
     const headingDeg = ((state.heading * 180) / Math.PI + 360) % 360;
 
+    if (meta.cameraMode==='cockpit') drawCockpit(ctx,w,h,state);
     this._drawVignette(ctx, state, meta, w, h);
     if (objective && objective.position && camera) this._drawTargetMarker(ctx, objective, camera, w, h, state);
     this._drawCompassTape(ctx, headingDeg, state, objective, w);
@@ -65,10 +67,10 @@ export class FlightHUD {
     this._drawAltitudeTape(ctx, altFt, vsFpm, state, w, h);
     this._drawSystemsPanel(ctx, state, w, h);
     this._drawAttitudeIndicator(ctx, state, w, h);
-    this._drawMissionPanel(ctx, objective, meta, w, h);
+    this._drawMissionPanel(ctx, objective, {...meta,wind:state.wind}, w, h);
     this._drawGatePopup(ctx, objective, w, h);
-    this._drawAlerts(ctx, state, objective, w);
-    if (objective?.kind === 'runway' && !state.onGround) this._drawPapi(ctx, state, w, h);
+    this._drawAlerts(ctx, state, objective, w, meta);
+    if (objective?.kind === 'runway' && !state.onGround && !objective.gatePopup) this._drawPapi(ctx, state, w, h);
   }
 
   // 失速红晕、损伤暗角或座舱玻璃反光。
@@ -130,7 +132,7 @@ export class FlightHUD {
     const pw = 184;
     const ph = 46;
     const x = Math.round(w * 0.5 - pw * 0.5);
-    const y = Math.min(Math.round(h * 0.24), 174);
+    const y = Math.max(125,Math.min(Math.round(h * 0.24), 174));
     this._drawPanelBox(ctx, x, y, pw, ph, p.white === 2 ? HUD_COLORS.GREEN : HUD_COLORS.PANEL_BORDER);
 
     ctx.font = `700 10.5px ${MONO}`;
@@ -241,7 +243,7 @@ export class FlightHUD {
     ctx.clip();
 
     const pxPerKt = 2.6;
-    const stallKt = FLIGHT.STALL_SPEED_LEVEL * UNITS.MPS_TO_KNOTS;
+    const stallKt = (state.stallSpeed || FLIGHT.STALL_SPEED_LEVEL) * UNITS.MPS_TO_KNOTS;
     const overKt = FLIGHT.OVERSPEED_WARN * UNITS.MPS_TO_KNOTS;
     ctx.fillStyle = 'rgba(255, 82, 71, 0.54)';
     ctx.fillRect(x0 + tapeW - 10, cy + (knots - stallKt) * pxPerKt, 5, 240);
@@ -260,7 +262,7 @@ export class FlightHUD {
       ctx.lineTo(x0 + tapeW - (major ? 22 : 17), y);
       ctx.stroke();
       // 数字窗附近的刻度数字不画，免得半截字探出遮罩。
-      if (major && Math.abs(y - cy) > 22) {
+      if (major && y>y0+28 && y<y0+tapeH-29 && Math.abs(y - cy) > 22) {
         ctx.fillStyle = 'rgba(247, 237, 216, 0.88)';
         ctx.fillText(String(k), x0 + tapeW - 26, y + 4);
       }
@@ -275,7 +277,7 @@ export class FlightHUD {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = state.isStalling ? HUD_COLORS.DANGER : HUD_COLORS.IVORY;
-    ctx.font = `700 18px ${MONO}`;
+    ctx.font = `700 21px ${MONO}`;
     ctx.textAlign = 'center';
     ctx.fillText(String(Math.round(knots)).padStart(3, '0'), x0 + tapeW * 0.5, cy + 6);
   }
@@ -311,7 +313,7 @@ export class FlightHUD {
       ctx.moveTo(x0 + 10, y);
       ctx.lineTo(x0 + (major ? 20 : 15), y);
       ctx.stroke();
-      if (major && Math.abs(y - cy) > 22) {
+      if (major && y>y0+28 && y<y0+tapeH-29 && Math.abs(y - cy) > 22) {
         ctx.fillStyle = 'rgba(247, 237, 216, 0.88)';
         ctx.fillText(String(a), x0 + 24, y + 4);
       }
@@ -326,7 +328,7 @@ export class FlightHUD {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = HUD_COLORS.IVORY;
-    ctx.font = `700 17px ${MONO}`;
+    ctx.font = `700 20px ${MONO}`;
     ctx.textAlign = 'center';
     ctx.fillText(String(Math.round(altFt)).padStart(4, '0'), x0 + tapeW * 0.5, cy + 6);
 
@@ -526,7 +528,7 @@ export class FlightHUD {
     ctx.font = `700 14px ${MONO}`;
     ctx.fillText(objective ? objective.label : 'FREE FLIGHT', x0 + 14, y0 + 46);
 
-    ctx.fillStyle = '#d8cebb';
+    ctx.fillStyle = objective?.dropReady ? HUD_COLORS.GREEN : '#d8cebb';
     ctx.font = `600 11px ${MONO}`;
     ctx.fillText(objective ? objective.subLabel : '', x0 + 14, y0 + 65);
 
@@ -544,12 +546,14 @@ export class FlightHUD {
     }
 
     const wx = WEATHER[meta.missionId] || WEATHER.rings;
-    const windKt = Math.round(wx.speed * UNITS.MPS_TO_KNOTS);
-    const camLabel = meta.cameraMode === 'cockpit' ? 'COCKPIT[C]' : 'CHASE[C]';
+    const speed = meta.wind ? Math.hypot(meta.wind.x,meta.wind.z) : wx.speed;
+    const from = meta.wind ? Math.round(Math.atan2(-meta.wind.x,meta.wind.z)*180/Math.PI+360)%360 : wx.from;
+    const windKt = Math.round(speed * UNITS.MPS_TO_KNOTS);
+    const camLabel = meta.cameraMode==='observe'?'DROP[V]':meta.cameraMode==='cockpit'?'COCKPIT[C]':'CHASE[C]';
     const soundLabel = meta.muted ? 'MUTE[M]' : 'SFX[M]';
     ctx.fillStyle = 'rgba(247, 237, 216, 0.58)';
     ctx.font = `600 10px ${MONO}`;
-    ctx.fillText(`WND ${wx.from}°/${windKt}KT · ${camLabel} ${soundLabel}`, x0 + 14, y0 + 102);
+    ctx.fillText(`WND ${from}°/${windKt}KT · ${camLabel} ${soundLabel}`, x0 + 14, y0 + 102);
   }
 
   // 穿环得分飘字：环心正上方浮现 +分 与居中度，完美穿环加 PERFECT 牌。
@@ -562,7 +566,7 @@ export class FlightHUD {
     const alpha = Math.min(rise, fade);
     if (alpha <= 0) return;
     const cx = w * 0.5;
-    const cy = h * 0.3 - rise * 14;
+    const cy = Math.max(155,h * 0.31) - rise * 8;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.textAlign = 'center';
@@ -594,7 +598,7 @@ export class FlightHUD {
     const padX = 128;
     const padY = 82;
     const onScreen = !isBehind && sx >= padX && sx <= w - padX && sy >= padY && sy <= h - padY;
-    const accent = objective.kind === 'runway' ? HUD_COLORS.GREEN : objective.dropReady ? HUD_COLORS.WARN : HUD_COLORS.AMBER;
+    const accent = objective.kind === 'runway' ? HUD_COLORS.GREEN : objective.dropReady ? HUD_COLORS.GREEN : HUD_COLORS.AMBER;
 
     ctx.save();
     if (onScreen) {
@@ -650,7 +654,7 @@ export class FlightHUD {
     ctx.restore();
 
     // LEAD 瞄准点：按预计飞行时间把目标点逆风修正，朝它飞正好抵消侧风。
-    if (onScreen && objective.kind !== 'runway' && !state.onGround) {
+    if (onScreen && objective.kind === 'ring' && !state.onGround) {
       const eta = Math.min(5, Math.max(18, objective.distance) / Math.max(15, state.speed));
       const aim = objective.position.clone();
       aim.x -= (state.wind?.x || 0) * eta;
@@ -662,6 +666,10 @@ export class FlightHUD {
       ctx.save();
       ctx.font = `700 9.5px ${MONO}`;
       ctx.textAlign = 'center';
+      ctx.strokeStyle = HUD_COLORS.CYAN;
+      ctx.beginPath();
+      ctx.arc(lx,ly,5,0,Math.PI*2);
+      ctx.stroke();
       const leadText = '⊕ LEAD';
       const lw = ctx.measureText(leadText).width + 12;
       ctx.fillStyle = 'rgba(11, 18, 28, 0.84)';
@@ -677,10 +685,10 @@ export class FlightHUD {
     }
   }
 
-  _drawAlerts(ctx, state, objective, w) {
+  _drawAlerts(ctx, state, objective, w, meta) {
     const alerts = [];
     if (state.isStalling && !state.onGround) {
-      alerts.push({ text: 'STALL WARNING · 推杆低头并加油门', color: HUD_COLORS.DANGER });
+      alerts.push({ text: '失速 · 按 '+(meta.invertPitch?'S':'W')+' 低头并加油门', color: HUD_COLORS.DANGER });
     } else if (state.stallBuffet > 0.17 && !state.onGround) {
       alerts.push({ text: 'BUFFET · 接近失速，稳住坡度', color: HUD_COLORS.WARN });
     } else if (state.isOverspeed) {
@@ -689,10 +697,8 @@ export class FlightHUD {
     if (state.engineOut && !state.onGround) {
       alerts.push({ text: 'FUEL EMPTY · 发动机熄火，保持滑翔姿态', color: HUD_COLORS.DANGER });
     }
-    if (objective && objective.dropReady) {
-      alerts.push({ text: 'DROP ZONE LOCKED · 按 [SPACE] 投放补给箱', color: HUD_COLORS.GREEN });
-    }
-    if (state.onRunway && state.touchdownCount > 0 && state.speed > 3) {
+
+    if (state.onRunway && objective?.kind === "runway" && state.touchdownCount > 0 && state.speed > 3) {
       alerts.push({ text: 'ON RUNWAY · 按住 [SPACE] 刹车停稳完成任务', color: HUD_COLORS.GREEN });
     }
 

@@ -3,7 +3,7 @@
 // 用五组非正交波叠出无规则网格感的海面，并按解析坡度算菲涅尔与太阳闪光。
 
 import { WORLD, PALETTE, DEFAULT_SEED } from './config.js';
-import { SeededRandom, clamp } from './random.js';
+import { SeededRandom } from './random.js';
 
 function srgb(tex) {
   if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
@@ -40,64 +40,42 @@ export function createSkyTexture() {
   return srgb(new THREE.CanvasTexture(canvas));
 }
 
-// 云团几何：二十面体压扁并按高度上色（顶部奶油、侧面杏色、底部暮紫）。
-function createSunlitCloudGeometry(seed) {
-  const geom = new THREE.IcosahedronGeometry(1, 1);
-  const pos = geom.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const topCol = new THREE.Color(0xfff1d4);
-  const midCol = new THREE.Color(0xf6b583);
-  const botCol = new THREE.Color(0x9b6d82);
-  const c = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const n = Math.sin(vx * 3.7 + seed) * Math.cos(vz * 4.1 - seed) * 0.11;
-    const ny = vy * 0.72 + (vy < 0 ? 0.12 : 0);
-    pos.setXYZ(i, vx * (1 + n), ny, vz * (1 - n * 0.7));
-
-    const t = clamp((ny + 0.75) / 1.5, 0, 1);
-    if (t > 0.5) c.copy(midCol).lerp(topCol, (t - 0.5) * 2);
-    else c.copy(botCol).lerp(midCol, t * 2);
-    colors[i * 3] = c.r;
-    colors[i * 3 + 1] = c.g;
-    colors[i * 3 + 2] = c.b;
-  }
-
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geom.computeVertexNormals();
-  return geom;
-}
 
 export function buildSunlitClouds(parent, seed = DEFAULT_SEED) {
   const rng = new SeededRandom(seed + 909);
   const group = new THREE.Group();
 
-  // 暖色自发光让云团背光时也不发黑。
-  const cloudMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    emissive: 0xa66348,
-    emissiveIntensity: 0.44,
-    flatShading: true,
-    roughness: 0.96,
-    metalness: 0.0,
-  });
-  const puffGeom = createSunlitCloudGeometry(seed);
-
-  for (let i = 0; i < 24; i++) {
-    const cluster = new THREE.Group();
-    const puffs = rng.int(3, 5);
-    for (let p = 0; p < puffs; p++) {
-      const m = new THREE.Mesh(puffGeom, cloudMat);
-      m.scale.set(rng.range(28, 58), rng.range(11, 22), rng.range(24, 46));
-      m.position.set((p - (puffs - 1) * 0.5) * 26, rng.range(-4, 7), rng.range(-16, 16));
-      m.rotation.y = rng.range(0, Math.PI);
-      cluster.add(m);
+  // Soft, layered cloud banks. Each texture has its own seeded silhouette and sunlit rim.
+  const banks = Array.from({length:5}, () => {
+    const canvas = document.createElement('canvas');
+    canvas.width=512;canvas.height=208;
+    const g=canvas.getContext('2d');
+    for (let i=0;i<150;i++) {
+      const x=rng.range(50,462);
+      const dome=Math.sin((x-50)*Math.PI/412);
+      const y=142-dome*(22+19*Math.cos(x*.048)+rng.range(0,42));
+      const r=rng.range(20,43)+dome*10;
+      const paint=g.createRadialGradient(x,y,0,x,y,r);
+      paint.addColorStop(0,'rgba(255,247,224,.82)');
+      paint.addColorStop(.6,'rgba(255,214,192,.56)');
+      paint.addColorStop(1,'rgba(255,196,171,0)');
+      g.fillStyle=paint; g.fillRect(x-r,y-r,r*2,r*2);
     }
-    cluster.position.set(rng.range(-1950, 1950), rng.range(255, 450), rng.range(-1950, 1750));
-    group.add(cluster);
+    g.globalCompositeOperation='source-atop';
+    const shade=g.createLinearGradient(0,38,0,181);
+    shade.addColorStop(0,'#fff6d4'); shade.addColorStop(.32,'#ffce9b');
+    shade.addColorStop(.58,'#eea68d');shade.addColorStop(.94,'#826888');shade.addColorStop(1,'#806989');
+    g.fillStyle=shade;g.fillRect(0,0,512,208);
+    return new THREE.SpriteMaterial({map:srgb(new THREE.CanvasTexture(canvas)),transparent:true,
+      opacity:0.78,depthWrite:false,toneMapped:false});
+  });
+  for(let i=0;i<30;i++){
+    const angle=i*2.4, distance=rng.range(1280,3600);
+    const bank=new THREE.Sprite(rng.pick(banks));
+    bank.position.set(Math.sin(angle)*distance,rng.range(290,720),Math.cos(angle)*distance);
+    const width=rng.range(260,840);
+    bank.scale.set(width,width*rng.range(.19,.32),1);
+    group.add(bank);
   }
   parent.add(group);
 
@@ -144,6 +122,8 @@ export function buildSunlitClouds(parent, seed = DEFAULT_SEED) {
 // 用行数组拼接成 GLSL 字符串，避免多行字面量出问题。
 const OCEAN_FRAGMENT = [
   'vec2 p = vOceanWorld.xz;',
+  'float horizon = smoothstep(180.0,1700.0,length(cameraPosition-vOceanWorld));',
+  'p += vec2(6.0*sin(p.y*.032+p.x*.019+oceanClock*.25),4.0*cos(p.x*.042-p.y*.025-oceanClock*.42));',
   'float w1 = sin(dot(p, vec2(0.053, 0.089)) + oceanClock * 1.15);',
   'float w2 = sin(dot(p, vec2(-0.071, 0.044)) - oceanClock * 0.92);',
   'float w3 = sin(dot(p, vec2(0.031, -0.067)) + oceanClock * 0.74);',
@@ -159,22 +139,23 @@ const OCEAN_FRAGMENT = [
   '  - 0.067 * cos(dot(p, vec2(0.031, -0.067)) + oceanClock * 0.74)',
   '  - 0.060 * cos(dot(p, vec2(-0.046, -0.107)) - oceanClock * 1.42)',
   ');',
+  'slope *= mix(0.66,0.085,horizon);',
   'vec3 N = normalize(vec3(-slope.x * 1.45, 1.0, -slope.y * 1.45));',
   'vec3 V = normalize(cameraPosition - vOceanWorld);',
   'float dist = length(cameraPosition - vOceanWorld);',
   'float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);',
   'float crest = clamp((w1 * 0.34 + w2 * 0.28 + w3 * 0.20 + w4 * 0.10 + w5 * 0.08) * 0.5 + 0.5, 0.0, 1.0);',
-  'vec3 deepTint = mix(vec3(0.07, 0.22, 0.30), vec3(0.14, 0.35, 0.40), crest);',
+  'vec3 deepTint = mix(vec3(0.045, 0.24, 0.34), vec3(0.15, 0.40, 0.44), crest*(1.0-horizon));',
   'vec3 skyReflect = vec3(0.76, 0.45, 0.29);',
-  'gl_FragColor.rgb = mix(gl_FragColor.rgb * 0.45 + deepTint * 0.65, skyReflect, fresnel * 0.52);',
+  'gl_FragColor.rgb = mix(gl_FragColor.rgb * 0.45 + deepTint * 0.65, skyReflect, fresnel * 0.31);',
   'vec3 H = normalize(oceanSun + V);',
   'float specBroad = pow(max(dot(N, H), 0.0), 26.0);',
   'float specSparkle = pow(max(dot(N, H), 0.0), 140.0);',
   'float distFade = exp(-dist * 0.00028);',
-  'gl_FragColor.rgb += vec3(0.95, 0.58, 0.26) * specBroad * 0.46 * distFade;',
-  'gl_FragColor.rgb += vec3(1.00, 0.88, 0.58) * specSparkle * 0.85 * distFade;',
+  'gl_FragColor.rgb += vec3(0.95, 0.58, 0.26) * specBroad * 0.32 * distFade;',
+  'gl_FragColor.rgb += vec3(1.00, 0.88, 0.58) * specSparkle * 0.62 * distFade;',
   'float nearFoam = smoothstep(0.74, 0.96, crest) * exp(-dist * 0.00095);',
-  'gl_FragColor.rgb += vec3(0.24, 0.26, 0.22) * nearFoam * 0.38;',
+  'gl_FragColor.rgb += vec3(0.24, 0.26, 0.22) * nearFoam * 0.26;',
 ].join('\n');
 
 export function attachOceanShader(material, sunDir) {
@@ -201,7 +182,7 @@ export function attachOceanShader(material, sunDir) {
 }
 
 export function buildAtmosphere(scene, worldGroup, seed = DEFAULT_SEED) {
-  scene.fog = new THREE.FogExp2(PALETTE.FOG, 0.00025);
+  scene.fog = new THREE.FogExp2(PALETTE.FOG, 0.00032);
 
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(6200, 32, 20),
@@ -210,7 +191,7 @@ export function buildAtmosphere(scene, worldGroup, seed = DEFAULT_SEED) {
   worldGroup.add(skyDome);
 
   // 低角度落日方向光 + 阴影相机（阴影范围跟随飞机焦点移动）。
-  const sunDir = new THREE.Vector3(-0.77, 0.11, -0.63).normalize();
+  const sunDir = new THREE.Vector3(-0.77, 0.163, -0.63).normalize();
   const sunLight = new THREE.DirectionalLight(PALETTE.SUN_LIGHT, 2.38);
   sunLight.position.copy(sunDir).multiplyScalar(1400);
   sunLight.castShadow = true;
@@ -218,7 +199,7 @@ export function buildAtmosphere(scene, worldGroup, seed = DEFAULT_SEED) {
   sunLight.shadow.mapSize.height = 1024;
   sunLight.shadow.camera.near = 200;
   sunLight.shadow.camera.far = 3200;
-  const shadowRange = 950;
+  const shadowRange = 305;
   sunLight.shadow.camera.left = -shadowRange;
   sunLight.shadow.camera.right = shadowRange;
   sunLight.shadow.camera.top = shadowRange;
@@ -227,7 +208,7 @@ export function buildAtmosphere(scene, worldGroup, seed = DEFAULT_SEED) {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  scene.add(new THREE.HemisphereLight(PALETTE.HEMI_SKY, PALETTE.HEMI_GROUND, 0.96));
+  scene.add(new THREE.HemisphereLight(PALETTE.HEMI_SKY, PALETTE.HEMI_GROUND, 1.24));
 
   // 太阳圆盘 + 加色光晕精灵。
   const sunDisc = new THREE.Mesh(
@@ -266,7 +247,7 @@ export function buildAtmosphere(scene, worldGroup, seed = DEFAULT_SEED) {
   seaGeom.rotateX(-Math.PI / 2);
   const seaMat = new THREE.MeshPhongMaterial({
     color: PALETTE.SEA_DEEP,
-    specular: 0xffc67d,
+    specular: 0x33353d,
     shininess: 36,
     flatShading: false,
   });

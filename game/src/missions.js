@@ -3,161 +3,17 @@
 // 穿环判定用线段与航环平面的交点算偏心距，高速下也不会漏判。
 
 import { FlightRecorder } from './flight-recorder.js';
-import { WORLD, STORAGE_KEY } from './config.js';
-import { DROP_RADIUS } from './navigation.js';
+import { buildRingRoute } from './routes.js';
+import { sortieReport } from './score.js';
+import { WORLD } from './config.js';
+import { DROP_RADIUS, BULLSEYE } from './navigation.js';
 import { predictCrate, releaseState, stepCrate } from './supply-physics.js';
 import { RingEffects } from './ring-effects.js';
 import { clamp } from './random.js';
-import { createSkyRingMesh, setSkyRingState, getCanyonCenterX, sampleTerrainHeight } from './terrain.js';
-
-export const MISSION_CATALOG = {
-  rings: {
-    id: 'rings',
-    code: 'MISSION 01 · ARCHIPELAGO MAIL RUN',
-    name: '群岛邮环',
-    summary: '依次穿过 8 个金色空中信标环，掠过翡翠群岛与日落海面，最后对准 36 号跑道平稳着陆。',
-    checklist: [
-      '起飞后按顺序穿过 8 个发光金色航环（越靠近环心精准度得分越高）',
-      '合理管理油门与坡度转弯，避免低速大坡度失速或耗尽燃油',
-      '穿完最后一环后对准主岛跑道平稳接地，按空格刹车停稳即完成任务',
-    ],
-    parTime: 162,
-    startMode: 'runway',
-  },
-  airdrop: {
-    id: 'airdrop',
-    code: 'MISSION 02 · LIGHTHOUSE AIR-DROP',
-    name: '灯塔空投',
-    summary: '驾机北上飞抵灯塔岛上空，在合适高度按空格投下带降落伞的补给箱，随后返航降落主岛跑道。',
-    checklist: [
-      '沿航向指引飞往北方灯塔岛的橙白十字空投区',
-      '离地 25–155 m 内，预测圈变绿时按空格。三箱独立计分，18 m 内另有靶心奖。',
-      '三箱投完并至少命中一箱后返航；也可放弃剩余箱，但只结算已命中的箱',
-    ],
-    parTime: 190,
-    startMode: 'runway',
-  },
-  canyon: {
-    id: 'canyon',
-    code: 'MISSION 03 · AMBER CANYON SKIM',
-    name: '琥珀峡谷',
-    summary: '低空切入西方琥珀峡谷，连续穿过 7 个贴水低空环；飞得越低倍率越高，切忌擦碰岩壁，出谷后返航降落。',
-    checklist: [
-      '沿西侧峡谷入口切入，依次穿过 7 个低空金色信标环',
-      '穿环时保持低高度可获得最高 ×2.8 低空倍率加分，擦碰岩壁将累积机体损伤',
-      '驶出峡谷后右转返航主岛跑道，安全着陆停稳完成结算',
-    ],
-    parTime: 158,
-    startMode: 'canyon_entry',
-  },
-};
-
-function buildRingRoute(missionId) {
-  if (missionId === 'rings') {
-    // 8 环逆时针绕翡翠群岛，第 5 环朝向落日（也是封面环），末环对准 36 号跑道进近。
-    return [
-      { x: 0, y: 78, z: -430, radius: 24, heading: 0.25 },
-      { x: 320, y: 125, z: -720, radius: 24, heading: 0.95 },
-      { x: 760, y: 150, z: -610, radius: 24, heading: 1.72 },
-      { x: 860, y: 165, z: -130, radius: 24, heading: 2.95 },
-      { x: 460, y: 145, z: -260, radius: 24, heading: 5.38 },
-      { x: 185, y: 128, z: 210, radius: 24, heading: 3.65 },
-      { x: 20, y: 95, z: 620, radius: 24, heading: 5.95 },
-      { x: 0, y: 37, z: 390, radius: 27, heading: 0.0 },
-    ];
-  }
-  if (missionId === 'canyon') {
-    // 7 个低空环沿峡谷中线北上，朝向由中线走向决定。
-    const zStops = [250, 75, -100, -280, -470, -660, -860];
-    const heights = [42, 34, 32, 30, 34, 36, 46];
-    return zStops.map((z, idx) => {
-      const cx = getCanyonCenterX(z);
-      const dx = getCanyonCenterX(z - 80) - cx;
-      return { x: cx, y: heights[idx], z, radius: 21, heading: Math.atan2(dx, 80) };
-    });
-  }
-  return [];
-}
-
-export function loadBestScores() {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) || {};
-  } catch {
-    return {};
-  }
-}
-
-export function saveBestScore(missionId, score, rank) {
-  try {
-    const all = loadBestScores();
-    const prev = all[missionId];
-    const isNewBest = !prev || score > prev.score;
-    if (isNewBest) {
-      all[missionId] = { score, rank };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-    }
-    return { isNewBest, best: all[missionId] };
-  } catch {
-    return { isNewBest: false, best: { score, rank } };
-  }
-}
-
-// 预测落点标记：贴地圆环 + 中心点，入区变绿、区外琥珀。
-function buildImpactMarker() {
-  const group = new THREE.Group();
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xffd283, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide,
-  });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(5.4, 7.2, 40), ringMat);
-  ring.rotation.x = -Math.PI / 2;
-  ring.renderOrder = 20;
-  const dot = new THREE.Mesh(new THREE.CircleGeometry(1.3, 20), ringMat.clone());
-  dot.rotation.x = -Math.PI / 2;
-  dot.renderOrder = 20;
-  group.add(ring, dot);
-  return group;
-}
-
-// 补给箱：橙色箱体 + 白条纹 + 降落伞（开伞后可见）。
-function buildCrateMesh() {
-  const group = new THREE.Group();
-  const crate = new THREE.Mesh(
-    new THREE.BoxGeometry(2.6, 2.2, 2.6),
-    new THREE.MeshStandardMaterial({ color: 0xd96426, flatShading: true, roughness: 0.7 })
-  );
-  crate.castShadow = true;
-  group.add(crate);
-  group.add(new THREE.Mesh(
-    new THREE.BoxGeometry(2.7, 0.55, 2.7),
-    new THREE.MeshStandardMaterial({ color: 0xf7ecd6, flatShading: true })
-  ));
-
-  const chuteGroup = new THREE.Group();
-  const canopy = new THREE.Mesh(
-    new THREE.SphereGeometry(4.8, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.52),
-    new THREE.MeshStandardMaterial({
-      color: 0xf8efe0, emissive: 0x5c3618, emissiveIntensity: 0.18,
-      flatShading: true, side: THREE.DoubleSide,
-    })
-  );
-  canopy.position.y = 5.4;
-  chuteGroup.add(canopy);
-  const lineMat = new THREE.LineBasicMaterial({ color: 0xd8cdb8 });
-  for (let i = 0; i < 4; i++) {
-    const ang = (i * Math.PI) / 2 + Math.PI / 4;
-    const pts = [
-      new THREE.Vector3(Math.cos(ang) * 0.9, 1.1, Math.sin(ang) * 0.9),
-      new THREE.Vector3(Math.cos(ang) * 4.4, 5.5, Math.sin(ang) * 4.4),
-    ];
-    chuteGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat));
-  }
-  chuteGroup.visible = false;
-  group.add(chuteGroup);
-  group.userData = { chuteGroup };
-  return group;
-}
+import { sampleTerrainHeight } from './terrain-height.js';
+import { buildCrateMesh, buildImpactMarker, createSkyRingMesh, setSkyRingState } from './mission-meshes.js';
+export { MISSION_CATALOG } from './routes.js';
+export { loadBestScores } from './score.js';
 
 export class MissionManager {
   constructor(scene, seed) {
@@ -201,11 +57,16 @@ export class MissionManager {
       this.missionGroup.remove(child);
     }
     this.rings = [];
+    this.crates = [];
     this.impactMarker = null;
     this.predictedDist = null;
   }
 
-  start(missionId) {
+  start(missionId, training = '') {
+    this.training = training;
+    this.firstMiss = null;
+    this.exitCleared = false;
+    this.missionGroup.visible = true;
     this.clearSceneObjects();
     this.missionId = missionId;
     this.elapsed = 0;
@@ -228,7 +89,9 @@ export class MissionManager {
     this.objectivesDone = false;
     this.pulseTime = 0;
 
-    for (const spec of buildRingRoute(missionId)) {
+    const route = buildRingRoute(missionId);
+    if (training==='landing') this.objectivesDone = true;
+    for (const spec of route.slice(0,training==='landing'?0:training==='takeoff'?1:route.length)) {
       const mesh = createSkyRingMesh(spec.radius);
       mesh.position.set(spec.x, spec.y, spec.z);
       mesh.rotation.y = -spec.heading; // 环面法向对准航向，飞机正穿环心
@@ -272,11 +135,15 @@ export class MissionManager {
       return { ok: false, reason: '离地 25–155 m，且距灯塔不到 290 m 时可投放' };
     }
     const crate = releaseState(flightState);
+    crate.prediction = this.predictedImpact(flightState);
+    crate.id = this.crates.length+1;
+    this.recorder.mark('投放 '+crate.id, flightState.position, this.elapsed,'release');
     crate.mesh = buildCrateMesh();
     crate.mesh.position.copy(crate.pos);
     this.missionGroup.add(crate.mesh);
     this.crates.push(crate);
     this.dropRemaining -= 1;
+    this.nextPrediction = 0;
     return { ok: true };
   }
 
@@ -302,7 +169,8 @@ export class MissionManager {
       if (this.gatePopup.t > 1.6) this.gatePopup = null;
     }
     const p = flightState.position;
-    this.recorder.record(p, dt);
+    this.recorder.record(flightState, this.elapsed);
+    if (p.z < -1340 || p.y > 230) this.exitCleared = true;
     const notes = [];
 
     this._updateRings(flightState, notes);
@@ -316,7 +184,7 @@ export class MissionManager {
   _updateRings(flightState, notes) {
     const active = this.rings[this.ringIndex];
     if (!active) return;
-    active.mesh.scale.setScalar(1 + Math.sin(this.pulseTime * 4.2) * 0.055);
+    active.mesh.userData.halo.scale.setScalar(1 + Math.sin(this.pulseTime * 4.2) * 0.055);
     this.currentCanyonBonus = this.lowMultiplier(flightState);
 
     const prior = this.previous;
@@ -327,7 +195,8 @@ export class MissionManager {
     const side = (v) => (v.x - active.x) * nx + (v.z - active.z) * nz;
     const a = side(prior);
     const b = side(p);
-    if (a * b > 0 || Math.abs(a - b) <= 0.00001) return;
+    if (Math.abs(b) > active.radius * 1.5) active.missed = false;
+    if (a === 0 || a * b > 0 || Math.abs(a - b) <= 0.00001) return;
 
     const k = a / (a - b);
     const offset = Math.hypot(
@@ -346,6 +215,7 @@ export class MissionManager {
       this.gatePopup = { score: gained, precision, combo: this.combo, perfect: precision >= 0.85, t: 0 };
       this.ringAccuracies.push(precision);
       if (this.missionId === 'canyon') this.canyonMultipliers.push(mult);
+      this.recorder.mark('穿环 '+(this.ringIndex+1),p,this.elapsed);
       active.passed = true;
       this.effects.burst(active);
       this.ringIndex += 1;
@@ -358,9 +228,17 @@ export class MissionManager {
         title: this.objectivesDone ? '航环已全部穿过 · 返航' : `穿环 ${this.ringIndex}/${this.rings.length}`,
         sub: `居中 ${Math.round(precision * 100)}% · COMBO ×${this.combo.toFixed(1)}`,
       });
-    } else if (offset <= active.radius * 3.6 && this.combo > 1) {
+    } else if (offset <= active.radius * 3.6 && !active.missed) {
+      active.missed = true;
       this.combo = 1;
-      notes.push({ type: 'miss', title: '错过航环', sub: '连环倍率重置；掉头重新穿环。' });
+      this.comboTimer = 0;
+      const dx = (p.x-active.x)*Math.cos(flightState.heading)+(p.z-active.z)*Math.sin(flightState.heading);
+      const dy = p.y-active.y;
+      const sideLabel = Math.abs(dy)>Math.abs(dx) ? (dy>0?'偏高':'偏低') : (dx>0?'偏右':'偏左');
+      this.firstMiss ||= this.ringIndex+1;
+      this.recorder.mark('错过 '+(this.ringIndex+1)+' 号环',p,this.elapsed,'miss');
+      notes.push({type:'miss',title:'错过航环 · '+sideLabel+' '+Math.round(offset)+' m',
+        sub:(dx>0?'左转':'右转')+' 绕回，按箭头重新对准环心'});
     }
   }
 
@@ -375,17 +253,18 @@ export class MissionManager {
       if (!c.landed) continue;
       const distance = Math.hypot(c.pos.x - dz.X, c.pos.z - dz.Z);
       c.distance = distance;
-      this.crateDistances.push(distance);
+      this.crateDistances[c.id-1] = distance;
       const hit = distance <= DROP_RADIUS;
       this.objectivesDone ||= hit;
+      this.recorder.mark(c.id+' 号箱 · '+distance.toFixed(1)+' m',c.pos,this.elapsed,hit?'hit':'miss');
       notes.push({
         type: 'drop_landed',
         hit,
-        title: hit ? (distance <= 18 ? '补给命中靶心！' : '补给送达') : '补给偏离靶区',
-        sub: `偏差 ${distance.toFixed(1)} m · 剩余 ${this.dropRemaining} 箱`,
+        title: hit ? (distance <= BULLSEYE ? '补给命中靶心！' : '补给送达') : '补给偏离靶区',
+        sub: `${c.id} 号箱 · 偏差 ${distance.toFixed(1)} m · 剩余 ${this.dropRemaining} 箱`,
       });
     }
-    if (!this.dropRemaining && this.crateDistances.length === 3 && !this.objectivesDone) {
+    if (!this.dropRemaining && this.crates.every(c=>c.landed) && !this.objectivesDone) {
       this.failed = '三箱均落在评分区之外';
     }
 
@@ -394,7 +273,8 @@ export class MissionManager {
       this.impactMarker.visible = false;
       this.predictedDist = null;
     } else if (this.pulseTime >= this.nextPrediction) {
-      this.nextPrediction = this.pulseTime + 0.1;
+      // Refresh each near-target tick so the green boundary reflects this exact state.
+      this.nextPrediction = this.pulseTime + (this.predictedDist===null || Math.abs(this.predictedDist-DROP_RADIUS)<12 ? 0 : 0.08);
       const impact = this.predictedImpact(flightState);
       this.predictedDist = impact ? Math.hypot(impact.x - dz.X, impact.z - dz.Z) : null;
       this.impactMarker.visible = Boolean(impact);
@@ -408,21 +288,39 @@ export class MissionManager {
   }
 
   getActiveObjective(flightState) {
-    const returnToRunway =
-      this.objectivesDone &&
+    const returnToRunway = !this.training || this.training==='landing' ?
+      this._returning(flightState) : false;
+    if (this.training==='takeoff' && this.objectivesDone) return null;
+    return this._objective(flightState,returnToRunway);
+  }
+
+  _returning(flightState) {
+    return this.objectivesDone &&
       (this.missionId !== 'airdrop' ||
         !this.dropRemaining ||
         Math.hypot(flightState.position.x - WORLD.BEACON_DROP.X, flightState.position.z - WORLD.BEACON_DROP.Z) > 340);
+  }
+
+  _objective(flightState,returnToRunway) {
     if (returnToRunway) {
       const rw = WORLD.RUNWAY;
-      const pos = new THREE.Vector3(rw.X, rw.Y + 4, rw.Z + 80);
+      if (this.missionId==='canyon' && !this.exitCleared && flightState.position.x < -700) {
+        const pos = new THREE.Vector3(-919,110,-1430);
+        return {kind:'exit',position:pos,distance:flightState.position.distanceTo(pos),
+          label:'峡谷出口',subLabel:'先直行爬升 · 出谷再右转',progressText:'下一站　18 号跑道',gatePopup:this.gatePopup};
+      }
+      const sign = flightState.onGround && flightState.landing ? (flightState.landing.runway==='36'?1:-1)
+        : Math.abs(flightState.position.z-rw.Z)>170 ? Math.sign(flightState.position.z-rw.Z)
+        : Math.cos(flightState.heading)>=0 ? 1:-1;
+      const pos = new THREE.Vector3(rw.X,rw.Y+1.55,rw.Z+sign*115);
       return {
         kind: 'runway',
         position: pos,
         distance: flightState.position.distanceTo(pos),
-        label: 'LAND RWY 36',
+        label: 'LAND RWY '+(sign===1?'36':'18'),
+        gatePopup:this.gatePopup,
         subLabel: flightState.onRunway ? 'HOLD [SPACE] BRAKE' : 'ALIGN GLIDESLOPE',
-        progressText: 'FINAL APPROACH',
+        progressText: flightState.onGround?'收油 · 按住空格刹车':'65–73 KT · 两白两红',
       };
     }
 
@@ -450,128 +348,14 @@ export class MissionManager {
       distance: flightState.position.distanceTo(pos),
       dropReady: ready,
       predictedDist: this.predictedDist,
-      label: 'BEACON DROP ZONE',
-      subLabel: ready
-        ? `DROP READY · ${Math.round(this.predictedDist)}m`
-        : this.predictedDist !== null
-          ? `PREDICTED IMPACT ${Math.round(this.predictedDist)}m`
-          : 'APPROACH LIGHTHOUSE',
-      progressText: `${this.dropRemaining} CARGO · ${this.crateDistances.filter((d) => d <= DROP_RADIUS).length} HITS`,
+      label: ready ? '可投放 · SPACE' : '灯塔空投  [V] 观察',
+      subLabel: '离地 '+Math.round(flightState.altitudeAGL)+' m · '+(this.predictedDist!==null?'偏差 '+this.predictedDist.toFixed(1)+' m':this.dropRemaining?'限 25–155 m':'等候着地'),
+      progressText: '剩余 '+this.dropRemaining+' 箱 · 命中 '+this.crateDistances.filter(d=>d<=DROP_RADIUS).length+' 箱',
     };
   }
 
-  _progressSummary() {
-    if (this.missionId === 'airdrop') {
-      return this.crateDistances.length > 0 ? '补给已投达，返航途中' : '尚未完成空投';
-    }
-    return `已穿环 ${this.ringIndex}/${this.rings.length}`;
-  }
-
-  buildDebrief(flightState, success, failReason = '', preview = false) {
-    const spec = MISSION_CATALOG[this.missionId];
-    const fuelPct = Math.round(flightState.fuel);
-    const timeSec = Math.max(1, Math.round(this.elapsed));
-    const gates = this.rings.map((r) => ({ x: r.x, z: r.z }));
-
-    if (!success) {
-      const best = loadBestScores()[this.missionId];
-      return {
-        success: false,
-        missionId: this.missionId,
-        missionName: spec.name,
-        title: '出击失败',
-        eyebrow: 'SORTIE TERMINATED',
-        reason: failReason || flightState.crashReason || '未能安全返航着陆',
-        rank: 'F',
-        totalScore: 0,
-        isNewBest: false,
-        bestScore: best ? best.score : 0,
-        route: this.recorder.getRoute(),
-        gates,
-        rows: [
-          { label: '飞行用时', detail: `${timeSec} s`, pts: '—' },
-          { label: '任务进度', detail: this._progressSummary(), pts: '—' },
-          { label: '机体完整度', detail: `${Math.max(0, Math.round(100 - flightState.damage))}%`, pts: '—' },
-          { label: '剩余燃油', detail: `${fuelPct}%`, pts: '—' },
-        ],
-      };
-    }
-
-    const earlyBonus = Math.round(clamp((spec.parTime - timeSec) * 22, 0, 1400));
-    const timeBonus = 1250 + earlyBonus;
-
-    let missionPts = 0;
-    let missionLabel = '航环精准度 RING ACC';
-    let missionDetail = '—';
-    if (this.missionId === 'rings') {
-      const avgAcc = this.ringAccuracies.length
-        ? this.ringAccuracies.reduce((a, b) => a + b, 0) / this.ringAccuracies.length
-        : 0.85;
-      missionPts = this.gateScore;
-      missionDetail = `${Math.round(avgAcc * 100)}% (${this.rings.length}/${this.rings.length})`;
-    } else if (this.missionId === 'airdrop') {
-      missionLabel = '空投落点 AIRDROP';
-      const cargoScores = this.crateDistances.map((d) => (d <= DROP_RADIUS ? Math.round(1100 - d * 11) + (d <= 18 ? 330 : 0) : 0));
-      missionPts = cargoScores.reduce((a, b) => a + b, 0);
-      missionDetail = `${cargoScores.filter(Boolean).length}/3 箱命中`;
-    } else {
-      missionLabel = '峡谷低飞 CANYON';
-      const avgMult = this.canyonMultipliers.length
-        ? this.canyonMultipliers.reduce((a, b) => a + b, 0) / this.canyonMultipliers.length
-        : 1.8;
-      missionPts = this.gateScore;
-      missionDetail = `平均 ×${avgMult.toFixed(2)}`;
-    }
-
-    const grade = flightState.landingGrade || 'B';
-    const landingPts = { S: 2200, A: 1700, B: 1200, C: 750 }[grade] || 1000;
-    const fuelPts = Math.round(fuelPct * 16);
-    const dmgPenalty = Math.round(flightState.damage * 14);
-    const tdzPts = flightState.touchdownZone?.points || 0;
-    const totalScore = Math.max(500, timeBonus + missionPts + landingPts + tdzPts + fuelPts - dmgPenalty);
-
-    let rank = 'C';
-    if (totalScore >= 7600 && grade !== 'C' && flightState.damage < 25) rank = 'S';
-    else if (totalScore >= 6000) rank = 'A';
-    else if (totalScore >= 4400) rank = 'B';
-
-    const saved = preview ? { isNewBest: true, best: { score: totalScore } } : saveBestScore(this.missionId, totalScore, rank);
-
-    const rows = [
-      { label: '任务基础分 BASE', detail: `${timeSec} s / PAR ${spec.parTime} s`, pts: '+1250' },
-      { label: '提前完赛 TIME BONUS', detail: `提前 ${Math.max(0, spec.parTime - timeSec)} s`, pts: `+${earlyBonus}` },
-      { label: missionLabel, detail: missionDetail, pts: `+${missionPts}` },
-      { label: '跑道降落 LANDING', detail: `评级 ${grade} · 下滑 ${flightState.landingSinkRate.toFixed(1)} m/s`, pts: `+${landingPts}` },
-      { label: '接地点 TDZ ZONE', detail: tdzPts ? '接地区内 / 居中' : '未获接地点奖励', pts: `+${tdzPts}` },
-      { label: '燃油余量 FUEL', detail: `剩余 ${fuelPct}%`, pts: `+${fuelPts}` },
-    ];
-    if (this.missionId === 'airdrop') {
-      this.crateDistances.forEach((d, i) => {
-        rows.splice(3 + i, 0, {
-          label: `补给箱 ${i + 1}`,
-          detail: `${d.toFixed(1)} m${d <= 18 ? ' · 靶心' : ''}`,
-          pts: d <= DROP_RADIUS ? `+${Math.round(1100 - d * 11) + (d <= 18 ? 330 : 0)}` : '+0',
-        });
-      });
-    }
-    if (dmgPenalty > 0) {
-      rows.push({ label: '机体维修 REPAIR', detail: `损伤 ${Math.round(flightState.damage)}%`, pts: `-${dmgPenalty}` });
-    }
-
-    return {
-      success: true,
-      missionId: this.missionId,
-      missionName: spec.name,
-      title: `${spec.name} · 圆满送达`,
-      eyebrow: 'SORTIE COMPLETE',
-      reason: `跑道 36 平稳着陆（降落评级 ${grade}），邮包已安全签收。`,
-      rank,
-      totalScore,
-      isNewBest: saved.isNewBest,
-      bestScore: saved.best ? saved.best.score : totalScore,
-      rows,
-      route: this.recorder.getRoute(),
-      gates,
-    };
+  buildDebrief(state, success, reason='', preview=false) {
+    this.recorder.record(state, this.elapsed, true);
+    return sortieReport(this,state,success,reason,preview);
   }
 }

@@ -149,9 +149,10 @@ export function buildAirfieldAndCoast(parent, height, seed) {
     northThr.position.set(rw.X + x, rw.Y + 0.72, rw.Z - halfL - 1.5);
     group.add(northThr);
   }
-  for (let i = 1; i <= 5; i++) {
-    const approachBulb = new THREE.Mesh(new THREE.SphereGeometry(0.85, 6, 6), approachMat);
-    approachBulb.position.set(rw.X, rw.Y + 0.85, rw.Z + halfL + i * 16);
+  const approachLamp = new THREE.SphereGeometry(0.7,6,6);
+  for (const sign of [1,-1]) for (let i = 1; i <= 8; i++) {
+    const approachBulb = new THREE.Mesh(approachLamp, approachMat);
+    approachBulb.position.set(rw.X, rw.Y + 0.85, rw.Z + sign*(halfL + i * 16));
     group.add(approachBulb);
   }
 
@@ -204,7 +205,7 @@ export function buildAirfieldAndCoast(parent, height, seed) {
   const papi = [];
   for (const end of [1, -1]) {
     for (let i = 0; i < 4; i++) {
-      const x = -22 - i * 2.3;
+      const x = end*(-22 - i * 2.3);
       const z = rw.Z + end * (rw.LENGTH / 2 - TDZ_OFFSET - 12);
       block(steelMat, x, rw.Y + 0.46, z, 1.5, 1.0, 1.2);
       const material = new THREE.MeshBasicMaterial({ color: i < 2 ? 0xff594d : 0xfff4df });
@@ -358,6 +359,22 @@ export function buildAirfieldAndCoast(parent, height, seed) {
   );
   group.add(foam);
 
+  // Collapse identical static lamps, roofs and building pieces into instanced batches.
+  const batches = new Map();
+  for (const obj of group.children) {
+    if (!obj.isMesh || obj.children.length || obj.material.transparent || obj.geometry!==cube && obj.geometry!==bulbGeom && obj.geometry!==approachLamp) continue;
+    const id = [obj.geometry.uuid,obj.material.uuid,obj.castShadow,obj.receiveShadow].join('/');
+    if (!batches.has(id)) batches.set(id,[]);
+    batches.get(id).push(obj);
+  }
+  for (const parts of batches.values()) {
+    if (parts.length<2) continue;
+    const first=parts[0];
+    const mesh=new THREE.InstancedMesh(first.geometry,first.material,parts.length);
+    mesh.castShadow=first.castShadow;mesh.receiveShadow=first.receiveShadow;
+    parts.forEach((obj,i)=>{obj.updateMatrix();mesh.setMatrixAt(i,obj.matrix);group.remove(obj);});
+    mesh.computeBoundingSphere(); group.add(mesh);
+  }
   // 每帧更新：风机转、浪花呼吸、风向袋指向当前风、PAPI 按进近角变色。
   return (time, position, heading, mission) => {
     turbine.rotation.z = time * 1.65;
@@ -368,6 +385,8 @@ export function buildAirfieldAndCoast(parent, height, seed) {
 
     const signal = position ? glideLights(position, heading || 0) : null;
     const end = Math.cos(heading || 0) >= 0 ? 1 : -1;
+    greenMat.color.setHex(end>0?0x5eff9e:0xff5a4a);
+    redMat.color.setHex(end>0?0xff5a4a:0x5eff9e);
     for (const p of papi) {
       const whiteCount = p.end === end && signal ? signal.white : 2;
       p.material.color.setHex(p.i < whiteCount ? 0xfff4df : 0xff5247);

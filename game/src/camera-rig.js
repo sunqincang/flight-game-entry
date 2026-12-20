@@ -19,12 +19,20 @@ export class CameraRig {
   }
 
   toggleMode() {
-    this.mode = this.mode === 'chase' ? 'cockpit' : 'chase';
+    this.mode = this.mode === 'cockpit' ? 'chase' : 'cockpit';
     return this.mode;
   }
 
   setMode(mode) {
     this.mode = mode;
+  }
+
+  reset(mode = 'chase') {
+    this.mode = mode;
+    this.clock = this.shake = this.elastic = this.bumpVelocity = this.currentRoll = 0;
+    this.orbitAngle = 0.65;
+    this.camera.fov = 59;
+    this.camera.updateProjectionMatrix();
   }
 
   addShake(amount) {
@@ -48,7 +56,8 @@ export class CameraRig {
     const q = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(state.pitch, -state.heading, -state.bank, 'YXZ')
     );
-    const offset = new THREE.Vector3(0, 0.72, -0.52).applyQuaternion(q);
+    this.cockpitRotation = q;
+    const offset = new THREE.Vector3(0, 0.94, -0.44).applyQuaternion(q);
     this.currentPos.copy(state.position).add(offset);
     this.currentLook.copy(this.currentPos).addScaledVector(this._forwardVector(state), 140);
     this.currentRoll = -state.bank;
@@ -73,25 +82,30 @@ export class CameraRig {
     const fwd = this._forwardVector(state);
     const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
     this.mode = 'chase';
-    this.currentPos.copy(state.position).addScaledVector(fwd, -13.4).addScaledVector(right, 1.3);
-    this.currentPos.y += 3.9;
+    this.currentPos.copy(state.position).addScaledVector(fwd, -15.2).addScaledVector(right, 2.3);
+    this.currentPos.y += 3.55;
     this.currentLook.copy(state.position).lerp(target, 0.31);
-    this.currentLook.y = state.position.y + 0.2;
+    this.currentLook.y = state.position.y + 0.65;
     this.currentRoll = -state.bank * 0.17;
     this.camera.fov = 56;
     this.camera.updateProjectionMatrix();
     this._applyToCamera(state.speed);
   }
 
-  // 结算取景：东南侧 3/4 停机位，GR-036 全身、AVGAS 油罐与落日都在卡片右侧。
-  frameDebrief(state) {
-    this.mode = 'orbit';
-    this.currentPos.set(state.position.x + 15.5, state.position.y + 5.23, state.position.z + 23.0);
-    this.currentLook.set(state.position.x - 18.3, state.position.y + 1.83, state.position.z + 2.0);
+  // An elevated quartering view keeps the aeroplane and the release point in frame.
+  observe(state, target, crate) {
+    const p = state.position;
+    const forward = new THREE.Vector3(Math.sin(state.heading), 0, -Math.cos(state.heading));
+    const right = new THREE.Vector3(-forward.z,0,forward.x);
+    const focus = target.clone();
+    if (crate) focus.lerp(crate.pos,0.24);
+    const range = p.distanceTo(focus);
+    const d = clamp(range * 1.05, 62, 470);
+    this.currentLook.copy(p).lerp(focus,0.49);
+    this.currentPos.copy(this.currentLook).addScaledVector(forward,-d*0.59).addScaledVector(right,-d*0.94);
+    this.currentPos.y = p.y + d*0.24;
     this.currentRoll = 0;
-    this.camera.fov = 52;
-    this.camera.updateProjectionMatrix();
-    this._applyToCamera(38);
+    this._applyToCamera(state.speed);
   }
 
   update(state, dt) {
@@ -164,7 +178,12 @@ export class CameraRig {
       cam.position.y += Math.sin(this.clock * 149 + 0.7) * totalShake * 0.35;
     }
 
-    cam.up.set(Math.sin(this.currentRoll), Math.cos(this.currentRoll), 0).normalize();
-    cam.lookAt(this.currentLook);
+    cam.up.set(0,1,0);
+    if (this.mode === 'cockpit') {
+      cam.quaternion.copy(this.cockpitRotation);
+    } else {
+      cam.lookAt(this.currentLook);
+      cam.rotateZ(this.currentRoll);
+    }
   }
 }

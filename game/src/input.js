@@ -15,6 +15,8 @@ export class InputController {
     this.mouseX = 0;
     this.mouseY = 0;
     this.hasInteracted = false;
+    this.active = false;
+    this.anchor = null;
 
     this.callbacks = {
       onToggleCamera: null,
@@ -30,7 +32,7 @@ export class InputController {
     this._onKeyUp = (e) => this.keys.delete(e.code);
     this._onMouseMove = (e) => this._handleMouseMove(e);
     this._onPointerDown = () => this._notifyFirstInteract();
-    this._onBlur = () => this.keys.clear();
+    this._onBlur = () => this.reset(false);
 
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
@@ -46,11 +48,18 @@ export class InputController {
     if (this.callbacks.onFirstInteract) this.callbacks.onFirstInteract();
   }
 
+  reset(active) {
+    this.active = active;
+    this.keys.clear();
+    this.anchor = null;
+    this.mouseX = this.mouseY = 0;
+  }
+
   _handleMouseMove(e) {
-    const w = window.innerWidth || 1;
-    const h = window.innerHeight || 1;
-    const nx = (e.clientX / w - 0.5) * 2;
-    const ny = (e.clientY / h - 0.5) * 2;
+    if (!this.active || !this.mouseYokeEnabled) return;
+    if (!this.anchor) this.anchor = {x:e.clientX,y:e.clientY};
+    const nx = (e.clientX - this.anchor.x) / Math.min(260, window.innerWidth*0.29);
+    const ny = (e.clientY - this.anchor.y) / Math.min(180, window.innerHeight*0.28);
     // 中央小死区，避免手抖带偏航线。
     this.mouseX = Math.abs(nx) < 0.08 ? 0 : clamp((nx - Math.sign(nx) * 0.08) / 0.82, -1, 1);
     this.mouseY = Math.abs(ny) < 0.08 ? 0 : clamp((ny - Math.sign(ny) * 0.08) / 0.82, -1, 1);
@@ -59,14 +68,22 @@ export class InputController {
   _handleKeyDown(e) {
     this._notifyFirstInteract();
     const code = e.code;
-    if (PREVENT_DEFAULT_CODES.includes(code)) e.preventDefault();
+    if (e.metaKey || e.altKey) return;
+    if (e.repeat) {
+      if (this.active && (PREVENT_DEFAULT_CODES.includes(code) || e.ctrlKey)) e.preventDefault();
+      return;
+    }
+    if (!this.active && !['Escape','KeyP','KeyM','Enter'].includes(code)) return;
+    if (!this.active && code === 'Enter' && e.target?.closest?.('button,input,select')) return;
+    if (this.active && (PREVENT_DEFAULT_CODES.includes(code) || e.ctrlKey)) e.preventDefault();
 
     const isFresh = !this.keys.has(code);
     this.keys.add(code);
     if (!isFresh) return; // 长按重复触发不算新动作
 
     const cb = this.callbacks;
-    if (code === 'KeyC') cb.onToggleCamera?.();
+    if (code === 'KeyV') cb.onObserve?.();
+    else if (code === 'KeyC') cb.onToggleCamera?.();
     else if (code === 'KeyP' || code === 'Escape') cb.onTogglePause?.();
     else if (code === 'KeyM') cb.onToggleMute?.();
     else if (code === 'Enter') cb.onConfirm?.();
@@ -87,6 +104,7 @@ export class InputController {
     const bankLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const bankRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
 
+    if (!this.active) return {pitch:0,roll:0,throttleDelta:0,brake:false};
     let pitch = 0;
     if (pushNose) pitch -= 1;
     if (pullNose) pitch += 1;

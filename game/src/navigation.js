@@ -23,6 +23,7 @@ export function windAt(id, seed, time, z = 0) {
   };
 }
 
+export const BULLSEYE = 18;
 export const DROP_RADIUS = 52; // 空投评分区半径（米）
 export const TDZ_DEPTH = 106; // 接地区纵深
 export const TDZ_OFFSET = 43; // 接地区距跑道入口的起始距离

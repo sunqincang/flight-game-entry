@@ -14,6 +14,8 @@
 
 飞行模型讲究油门与转弯纪律：坡度越大失速越快，超速先警告再伤机体，燃油耗尽只能滑翔迫降；着陆按下降率、坡度、对准误差与接地点综合评级（S/A/B/C），PAPI 灯实时指示下滑道。HUD 含罗盘带、空速/高度带、人工地平仪、油门/燃油/机体条、风偏修正的 LEAD 瞄准点与风况遥测。全部音效由 WebAudio 程序化合成，世界由种子确定性生成（同一种子同一片群岛）。
 
+另有三项专项训练（起飞与首环 / 灯塔投放 / 精准着陆，不计正式纪录）、座舱视角（C 键切换，带仪表罩与双表盘）、空投观察镜头（V 键）、结算航迹回放（拖动时间轴复盘关键动作并给出针对性教练提示）、三档画质（流畅/均衡/精细）与失焦自动暂停。错过航环会报出偏高/偏低/偏左/偏右与修正方向，峡谷翼尖擦壁先警告扣损伤、深入岩壁才坠毁。
+
 ## 操作
 
 - `W/↑` 推杆低头 · `S/↓` 拉杆抬头（真实杆感，可在标题屏反转）· `A/D` 或 `←/→` 滚转
@@ -33,7 +35,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # 生成参赛 dossier
 ## 结构
 
 - `game/index.html` + `game/style.css` — 页面与界面样式
-- `game/src/` — 一文件一职责：`config` 调参、`flight-model` 飞行动力学、`terrain` 世界地形、`atmosphere` 天空与海面、`airfield` 机场、`aircraft` 飞机、`hud` 仪表、`missions` 任务与评分、`camera-rig` 相机、`input` 输入、`audio` 合成音效、`shots` 截图摆拍
+- `game/src/` — 一文件一职责：`config` 调参、`flight-model` 飞行动力学、`terrain`/`terrain-height` 世界地形与高度真值、`atmosphere` 天空与海面、`airfield` 机场、`aircraft` 飞机、`hud`/`cockpit` 仪表与座舱、`missions`/`routes`/`score` 任务航线与评分、`mission-meshes` 任务渲染物件、`camera-rig` 相机、`input` 输入、`audio` 合成音效、`replay`/`route-map`/`flight-recorder` 航迹回放、`shots` 截图摆拍
 - `game/vendor/three.min.js` — vendored Three.js（UMD 构建）
 - `screenshots/` — 游戏真实渲染截图（01 为封面）
 - `main.ts` + `vendor/makefun-game.ts` — make.fun 参赛交付程序

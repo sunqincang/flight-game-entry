@@ -140,6 +140,8 @@ export class AircraftRig {
     // ---- 以下为外部件，座舱视角隐藏 ----
     const ext = this.exteriorGroup;
 
+    // The internal view has a separate instrument hood; the full-size cowl blocks the sight line.
+    for (const part of [...this.root.children]) if (part !== ext) ext.add(part);
     const cabin = add(box(1.46, 1.24, 2.48, creamMat), ext);
     cabin.position.set(0, 0.04, -0.35);
     cabin.castShadow = true;
@@ -188,6 +190,12 @@ export class AircraftRig {
       mainWing.castShadow = true;
       mainWing.receiveShadow = true;
       wingPanel.add(mainWing);
+      const trim = box(0.105,0.2,1.68,orangeMat);
+      trim.position.x = side*3.77;
+      wingPanel.add(trim);
+      const flap = box(2.05,0.085,0.29,creamMat);
+      flap.position.set(side*1.44,-0.015,0.98);
+      wingPanel.add(flap);
 
       const tipStripe = box(1.18, 0.21, 1.69, orangeMat);
       tipStripe.position.x = side * 4.54;
@@ -251,6 +259,14 @@ export class AircraftRig {
     const vFin = add(box(0.16, 1.88, 1.24, creamMat), ext);
     vFin.position.set(0, 1.18, 4.35);
     vFin.castShadow = true;
+    const finCap = add(box(0.18,0.22,1.26,orangeMat),ext);
+    finCap.position.set(0,1.93,4.35);
+    for (const side of [-1,1]) {
+      const badge = new THREE.Mesh(new THREE.PlaneGeometry(1.07,0.27),sideBadgeMat);
+      badge.position.set(side*0.085,1.5,4.35);
+      badge.rotation.y=side*Math.PI/2;
+      ext.add(badge);
+    }
     this.rudder = add(box(0.14, 1.76, 0.54, orangeMat), ext);
     this.rudder.position.set(0, 1.18, 5.1);
 
@@ -260,14 +276,14 @@ export class AircraftRig {
 
     // 固定式起落架：支腿、机轮与整流罩 + 尾轮。
     for (const side of [-1, 1]) {
-      ext.add(strutBetween(new THREE.Vector3(side * 0.66, -0.46, -0.95), new THREE.Vector3(side * 1.42, -1.36, -0.95), 0.055, darkMat));
+      ext.add(strutBetween(new THREE.Vector3(side * 0.66, -0.46, -0.95), new THREE.Vector3(side * 1.42, -1.17, -0.95), 0.055, darkMat));
       const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.24, 12), darkMat);
       wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(side * 1.42, -1.42, -0.95);
+      wheel.position.set(side * 1.42, -1.17, -0.95);
       ext.add(wheel);
       this.wheels.push(wheel);
       const fairing = add(box(0.34, 0.36, 0.94, orangeMat), ext);
-      fairing.position.set(side * 1.42, -1.32, -0.92);
+      fairing.position.set(side * 1.42, -1.07, -0.92);
     }
     const tailWheel = add(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 8), darkMat), ext);
     tailWheel.rotation.z = Math.PI / 2;

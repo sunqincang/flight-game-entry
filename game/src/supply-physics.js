@@ -2,7 +2,7 @@
 // 所以 HUD 上变绿的预测圈就是箱子真正会落到的地方，不玩虚的。
 
 import { FIXED_DT, WORLD } from './config.js';
-import { sampleTerrainHeight } from './terrain.js';
+import { sampleTerrainHeight } from './terrain-height.js';
 
 const CHUTE_DELAY = 0.45; // 离机后自由落体时长（秒），之后开伞
 const CHUTE_SINK_CAP = -7.5; // 开伞后最大下降率 m/s

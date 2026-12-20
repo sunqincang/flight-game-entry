@@ -1,12 +1,9 @@
-// 截图摆拍模式：URL 带 ?shot=cover|runway|canyon|debrief&seed=N 时，
-// 把飞机、任务进度、HUD 数值与相机摆到确定性的展示状态，渲染两帧后
-// 置 window.__shotReady = true，供无头浏览器截取真实渲染图。
+// Deterministic browser renders. No mock scoreboard or persistent records.
+import { WORLD, DEFAULT_SEED, FIXED_DT } from './config.js';
+import { getCanyonCenterX } from './terrain-height.js';
+import { setSkyRingState } from './mission-meshes.js';
 
-import { getShowcaseSortie } from './flight-recorder.js';
-import { WORLD, DEFAULT_SEED } from './config.js';
-import { getCanyonCenterX, setSkyRingState } from './terrain.js';
-
-const VALID_SHOTS = ['cover', 'runway', 'canyon', 'debrief'];
+const VALID_SHOTS = ['cover','runway','canyon','delivery'];
 
 export function parseShotParams() {
   const params = new URLSearchParams(window.location.search);
@@ -46,7 +43,7 @@ function stageHud(ctx, missionId, missionName, elapsed) {
       elapsed,
       missionId,
       missionName,
-      cameraMode: 'chase',
+      cameraMode: ctx.cameraRig.mode,
       muted: false,
     });
   });
@@ -60,25 +57,26 @@ export function applyShotScene(shotName, ctx) {
   aircraft.setCockpitMode(false);
 
   if (shotName === 'cover') {
-    // 封面：黄昏时分右坡度转向第 5 环（落日环），已过环隐藏保持画面干净。
+    // 封面：黄昏时分右坡度转向第 7 环（落日环），已过环隐藏保持画面干净。
     missions.start('rings');
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       missions.rings[i].passed = true;
       setSkyRingState(missions.rings[i].mesh, 'hidden');
     }
-    missions.ringIndex = 4;
+    missions.ringIndex = 6;
     missions.combo = 1.8;
-    missions.elapsed = 58;
+    missions.comboTimer = 5;
+    missions.elapsed = 94;
     missions._refreshRingVisuals();
-    for (let i = 0; i < 4; i++) setSkyRingState(missions.rings[i].mesh, 'hidden');
+    for (let i = 0; i < 6; i++) setSkyRingState(missions.rings[i].mesh, 'hidden');
 
-    const targetRing = missions.rings[4];
+    const targetRing = missions.rings[6];
     const approachHeading = targetRing.heading;
-    const backDist = 110;
+    const backDist = 142;
     flight.missionId = 'rings';
     flight.resetAirborne({
       x: targetRing.x - Math.sin(approachHeading) * backDist - 12,
-      y: targetRing.y - 6.5,
+      y: targetRing.y + 8,
       z: targetRing.z + Math.cos(approachHeading) * backDist + 8,
       heading: approachHeading - 0.06,
       pitch: 0.04,
@@ -112,8 +110,8 @@ export function applyShotScene(shotName, ctx) {
     flight.missionId = 'rings';
     flight.resetAirborne({
       x: WORLD.RUNWAY.X + 2.0,
-      y: 29.9,
-      z: WORLD.RUNWAY.Z + 385,
+      y: 25.5,
+      z: WORLD.RUNWAY.Z + 300,
       heading: 0.0,
       pitch: -0.055,
       bank: -0.025,
@@ -139,6 +137,7 @@ export function applyShotScene(shotName, ctx) {
     }
     missions.ringIndex = 3;
     missions.combo = 1.6;
+    missions.comboTimer = 11;
     missions.elapsed = 44;
     missions._refreshRingVisuals();
     for (let i = 0; i < 3; i++) setSkyRingState(missions.rings[i].mesh, 'hidden');
@@ -171,46 +170,21 @@ export function applyShotScene(shotName, ctx) {
     return;
   }
 
-  if (shotName === 'debrief') {
-    // 结算：GR-036 停在跑道上，右侧露出机身、AVGAS 油罐与落日，左侧结算卡。
-    const showcase = getShowcaseSortie();
-    missions.start('rings');
-    missions.elapsed = showcase.stats.elapsed;
-    missions.objectivesDone = true;
-    missions.ringIndex = missions.rings.length;
-    missions.missionGroup.visible = false;
-
-    flight.missionId = 'rings';
-    flight.resetToRunway(0);
-    flight.state.position.set(WORLD.RUNWAY.X + 1.5, WORLD.RUNWAY.Y + 1.55, WORLD.RUNWAY.Z - 26);
-    flight.state.heading = -0.34;
-    Object.assign(flight.state, showcase.stats, { speed: 0, throttle: 0.08, touchdownCount: 1 });
-
-    aircraft.sync(flight.state, { roll: 0, pitch: 0 }, 0.016);
-    cameraRig.frameDebrief(flight.state);
-
-    const portraitLight = new THREE.DirectionalLight(0xffe7c5, 1.42);
-    portraitLight.position.copy(camera.position).add(new THREE.Vector3(4, 10, 6));
-    portraitLight.target.position.copy(flight.state.position);
-    scene.add(portraitLight, portraitLight.target);
-
-    ui.dom.screenDebrief.classList.add('staged-debrief');
-    for (const button of [ui.dom.btnRetry, ui.dom.btnDebriefMenu]) {
-      button.addEventListener(
-        'click',
-        (event) => {
-          event.stopImmediatePropagation();
-          const url = new URL(window.location.href);
-          url.searchParams.delete('shot');
-          window.location.assign(url.href);
-        },
-        { capture: true }
-      );
+  if (shotName === 'delivery') {
+    missions.start('airdrop');
+    flight.missionId = 'airdrop';
+    flight.resetAirborne({x:460,y:117,z:-1178,heading:0.57,speed:34,throttle:0.11});
+    const cmd = {roll:0,pitch:0,brake:false,throttleDelta:0};
+    missions.tryDropSupply(flight.state);
+    for (let i=0; i<76; i++) {
+      flight.step(cmd,FIXED_DT);
+      missions.update(flight.state,FIXED_DT);
+      aircraft.sync(flight.state,cmd,FIXED_DT);
     }
-
-    world.update(12.0, flight.state.position, flight.state.heading, 'rings');
-    hud.clear();
-    ui.showDebrief({ ...showcase.report, gates: missions.rings.map((r) => ({ x: r.x, z: r.z })) });
-    renderTwoFrames(renderer, scene, camera, () => hud.clear());
+    const dz = WORLD.BEACON_DROP;
+    cameraRig.setMode('observe');
+    cameraRig.observe(flight.state,new THREE.Vector3(dz.X,dz.Y,dz.Z),missions.crates[0]);
+    world.update(28,flight.state.position,flight.state.heading,'airdrop');
+    stageHud(ctx,'airdrop','灯塔空投',missions.elapsed);
   }
 }

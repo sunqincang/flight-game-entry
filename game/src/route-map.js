@@ -2,7 +2,7 @@
 // 与本次真实飞过的航迹，画成一张航图风格的俯视图。
 
 import { WORLD, DEFAULT_SEED } from './config.js';
-import { sampleTerrainHeight } from './terrain.js';
+import { sampleTerrainHeight } from './terrain-height.js';
 
 export function drawFlightMap(canvas, route = [], options = {}) {
   if (!canvas) return;
@@ -12,6 +12,8 @@ export function drawFlightMap(canvas, route = [], options = {}) {
   const margin = 18;
   const seed = options.seed || DEFAULT_SEED;
   const gates = options.gates || [];
+  const index = options.index ?? route.length-1;
+  const events = options.events || [];
 
   c.clearRect(0, 0, w, h);
   c.fillStyle = '#112128'; // 海面底色
@@ -28,7 +30,7 @@ export function drawFlightMap(canvas, route = [], options = {}) {
     z0 = Math.min(z0, v.z);
     z1 = Math.max(z1, v.z);
   }
-  for (const g of gates) {
+  for (const g of [...gates,...events]) {
     x0 = Math.min(x0, g.x);
     x1 = Math.max(x1, g.x);
     z0 = Math.min(z0, g.z);
@@ -99,7 +101,7 @@ export function drawFlightMap(canvas, route = [], options = {}) {
     c.lineCap = 'round';
     c.lineJoin = 'round';
     c.beginPath();
-    for (let i = 0; i < route.length; i++) {
+    for (let i = 0; i <= index; i++) {
       const v = route[i];
       if (i === 0) c.moveTo(mx(v.x), mz(v.z));
       else c.lineTo(mx(v.x), mz(v.z));
@@ -114,7 +116,7 @@ export function drawFlightMap(canvas, route = [], options = {}) {
     // 起点（青）与停稳点（绿）。
     const pins = [
       [route[0], '#76e0ea'],
-      [route[route.length - 1], '#6ee09e'],
+      [route[index], '#6ee09e'],
     ];
     for (const [pt, col] of pins) {
       c.fillStyle = col;
@@ -124,6 +126,17 @@ export function drawFlightMap(canvas, route = [], options = {}) {
     }
   }
 
+  for (const e of events) {
+    if (e.time > (route[index]?.time ?? Infinity)) continue;
+    c.fillStyle = ({miss:'#ff7162',release:'#50dbff',hit:'#81faaa',land:'#fff',gate:'#ffc05d'})[e.kind] || '#ff7162';
+    c.fillRect(mx(e.x)-2,mz(e.z)-2,4,4);
+  }
+  if (route[index]) {
+    const p = route[index];
+    c.save(); c.translate(mx(p.x),mz(p.z)); c.rotate(p.heading || 0);
+    c.fillStyle='#ffffff'; c.beginPath(); c.moveTo(0,-7); c.lineTo(5,5); c.lineTo(0,3); c.lineTo(-5,5); c.fill();
+    c.restore();
+  }
   // 右上角指北标记。
   c.fillStyle = 'rgba(13, 22, 28, 0.86)';
   c.fillRect(w - 42, 6, 36, 18);

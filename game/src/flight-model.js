@@ -6,7 +6,7 @@
 import { FLIGHT, WORLD } from './config.js';
 import { windAt, touchdownZone, softStick } from './navigation.js';
 import { clamp } from './random.js';
-import { sampleTerrainHeight, isOnRunway, isInCanyonCorridor, getCanyonCenterX } from './terrain.js';
+import { sampleTerrainHeight, isOnRunway, isInCanyonCorridor, getCanyonCenterX, cliffClearance } from './terrain-height.js';
 
 const GEAR_CLEARANCE = 1.55; // 起落架高度：机体原点距地面的距离
 const FUEL_BURN_SCALE = { rings: 0.72, airdrop: 0.52, canyon: 0.63 }; // 各任务油耗倍率
@@ -47,6 +47,8 @@ export class FlightModel {
       onGround: true,
       onRunway: true,
       isStalling: false,
+      stallSpeed: FLIGHT.STALL_SPEED_LEVEL,
+      landing: null,
       stallBuffet: 0,
       time: 0,
       wind: { x: 0, z: 0 },
@@ -85,6 +87,7 @@ export class FlightModel {
     s.damage = damage;
     s.onGround = false;
     s.onRunway = false;
+    s.altitudeAGL = Math.max(0, y - this._surfaceHeightAt(x,z));
     this._syncVelocityVector();
   }
 
@@ -173,7 +176,8 @@ export class FlightModel {
     // 速度够且拉杆，才抬轮；俯仰越过门槛即离地。
     if (s.speed >= FLIGHT.TAKEOFF_SPEED && cmd.pitch > 0.1) {
       s.pitch = clamp(s.pitch + cmd.pitch * 0.85 * dt, 0, 0.32);
-      if (s.pitch > 0.085) {
+      if (s.pitch >= 0.0849) {
+        s.landedCleanly = false;
         s.onGround = false;
         s.onRunway = false;
         s.events.push({ type: 'liftoff' });
@@ -189,7 +193,7 @@ export class FlightModel {
 
     const runwayHere = isOnRunway(s.position.x, s.position.z, 2);
     const groundY = Math.max(WORLD.SEA_LEVEL, sampleTerrainHeight(s.position.x, s.position.z, this.seed));
-    s.onRunway = runwayHere;
+    s.onRunway = s.onGround && runwayHere;
 
     if (runwayHere) {
       s.position.y = WORLD.RUNWAY.Y + GEAR_CLEARANCE;
@@ -209,7 +213,8 @@ export class FlightModel {
     s.altitudeAGL = 0;
 
     // 飞过又落回跑道并停稳：发出停稳事件供结算。
-    if (runwayHere && s.touchdownCount > 0 && s.speed <= FLIGHT.LANDING_STOP_SPEED) {
+    if (s.speed > FLIGHT.LANDING_STOP_SPEED + 1) s.landedCleanly = false;
+    if (!s.landedCleanly && s.onGround && runwayHere && s.touchdownCount > 0 && s.speed <= FLIGHT.LANDING_STOP_SPEED) {
       s.landedCleanly = true;
       s.events.push({ type: 'runway_stop' });
     }
@@ -226,6 +231,7 @@ export class FlightModel {
     const highPitchPenalty = s.pitch > 0.36 ? (s.pitch - 0.36) * 14 : 0;
     const effectiveStallSpeed = FLIGHT.STALL_SPEED_LEVEL * Math.sqrt(loadFactor) + highPitchPenalty;
 
+    s.stallSpeed = effectiveStallSpeed;
     s.isStalling = s.speed < effectiveStallSpeed;
     s.stallBuffet = clamp(1 - (s.speed - effectiveStallSpeed) / 6, 0, 1);
     s.isOverspeed = s.speed > FLIGHT.OVERSPEED_WARN;
@@ -299,11 +305,11 @@ export class FlightModel {
   _evaluateContact() {
     const s = this.state;
     const runwayHere = isOnRunway(s.position.x, s.position.z, 2);
+    if (this._checkCanyonGraze()) return;
     const rawTerrainY = sampleTerrainHeight(s.position.x, s.position.z, this.seed);
     const surfaceY = runwayHere ? WORLD.RUNWAY.Y : Math.max(WORLD.SEA_LEVEL, rawTerrainY);
     s.altitudeAGL = Math.max(0, s.position.y - surfaceY);
 
-    if (this._checkCanyonGraze(rawTerrainY)) return;
     if (s.position.y > surfaceY + GEAR_CLEARANCE) return;
 
     const sinkRate = Math.max(0, -s.verticalSpeed);
@@ -317,23 +323,26 @@ export class FlightModel {
   }
 
   // 峡谷翼尖擦壁：轻擦推回中线并扣损伤，深入岩壁才坠毁。返回 true 表示已处理坠毁。
-  _checkCanyonGraze(rawTerrainY) {
+  _checkCanyonGraze() {
     const s = this.state;
-    if (!isInCanyonCorridor(s.position.x, s.position.z) || s.position.y >= 145) return false;
-    const distFromCenter = s.position.x - getCanyonCenterX(s.position.z);
-    const absDist = Math.abs(distFromCenter);
-    const inGrazeBand = absDist > WORLD.CANYON.HALF_WIDTH - 4 && absDist < WORLD.CANYON.HALF_WIDTH + 18;
-    if (!inGrazeBand || s.position.y >= rawTerrainY + 12) return false;
-
-    if (absDist > WORLD.CANYON.HALF_WIDTH + 9) {
+    const {x,y,z} = s.position;
+    if (!isInCanyonCorridor(x,z) || y >= 220) return false;
+    const side = Math.sign(x - getCanyonCenterX(z));
+    if (Math.abs(x-getCanyonCenterX(z)) < 18) return false;
+    const span = side * 5.65 * Math.cos(s.bank);
+    const wx = x + span * Math.cos(s.heading);
+    const wz = z + span * Math.sin(s.heading);
+    const wy = y + 1 - side * 5.65 * Math.sin(s.bank);
+    if (cliffClearance(x,y,z,this.seed) < -1) {
       this._triggerCrash('撞击琥珀峡谷岩壁');
       return true;
     }
-    if (s.scrapeCooldown <= 0) {
+    const wingGap = Math.min(wy - sampleTerrainHeight(wx,wz,this.seed), cliffClearance(wx,wy,wz,this.seed));
+    if (wingGap <= 1 && s.scrapeCooldown <= 0) {
       s.scrapeCooldown = 0.65;
       s.damage = clamp(s.damage + 18, 0, 100);
-      s.position.x -= Math.sign(distFromCenter) * 9;
-      s.bank = -Math.sign(distFromCenter) * 0.35;
+      s.position.x -= side * 9;
+      s.bank = -side * 0.35;
       s.events.push({ type: 'scrape', amount: 18 });
       if (s.damage >= FLIGHT.DAMAGE_CRASH) {
         this._triggerCrash('多次擦碰岩壁导致机体损毁');
@@ -351,6 +360,11 @@ export class FlightModel {
     );
     const absBank = Math.abs(s.bank);
 
+    s.landing = {
+      runway: Math.cos(s.heading) >= 0 ? '36' : '18',
+      x:s.position.x, z:s.position.z, speed:s.speed, bank:absBank * 180/Math.PI,
+      alignment:alignErr * 180/Math.PI, sinkRate, offset:Math.abs(s.position.x-WORLD.RUNWAY.X)
+    };
     const fatal =
       sinkRate > FLIGHT.LANDING_MAX_SINK ||
       absBank > FLIGHT.LANDING_MAX_BANK + 0.18 ||
@@ -362,7 +376,7 @@ export class FlightModel {
           ? '重着陆坠毁：下滑率过大'
           : absBank > FLIGHT.LANDING_MAX_BANK + 0.18
             ? '着陆倾角过大，机翼触地'
-            : '进近姿态偏差过大导致坠毁'
+            : s.speed > FLIGHT.LANDING_MAX_SPEED + 12 ? '接地速度过高，需提前收油' : '进近航向偏差过大导致坠毁'
       );
       return;
     }
@@ -374,6 +388,9 @@ export class FlightModel {
     s.bank = 0;
     s.verticalSpeed = 0;
     s.touchdownCount += 1;
+    s.landedCleanly = false;
+    s.altitudeAGL = 0;
+    s.isStalling = s.isOverspeed = false;
     s.landingSinkRate = sinkRate;
     s.landingOffset = Math.abs(s.position.x - WORLD.RUNWAY.X);
     s.touchdownZone = touchdownZone(s.position, s.heading);
@@ -391,10 +408,10 @@ export class FlightModel {
       }
     }
 
-    // 着陆评级：下降率、偏中线与对准误差三项综合。
-    if (!hard && sinkRate <= 1.35 && s.landingOffset <= 4.2 && alignErr <= 0.14) s.landingGrade = 'S';
-    else if (!hard && sinkRate <= 2.2 && s.landingOffset <= 7.5 && alignErr <= 0.25) s.landingGrade = 'A';
-    else if (sinkRate <= 3.6 && alignErr <= 0.42) s.landingGrade = 'B';
+    const {bank,offset} = s.landing;
+    if (!hard && bank <= 5 && sinkRate <= 1.35 && offset <= 4.2 && alignErr <= 0.14 && s.speed <= 38) s.landingGrade = 'S';
+    else if (!hard && bank <= 10 && sinkRate <= 2.2 && offset <= 7.5 && alignErr <= 0.25) s.landingGrade = 'A';
+    else if (bank <= 18 && sinkRate <= 3.6 && alignErr <= 0.42) s.landingGrade = 'B';
     else s.landingGrade = 'C';
 
     s.events.push({ type: 'touchdown', hard, grade: s.landingGrade, sinkRate });

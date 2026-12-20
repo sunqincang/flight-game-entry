@@ -18,6 +18,7 @@
       <div id="banner-sub"></div>
     </div>
 
+    <div id="pilot-cue" hidden></div>
     <!-- 标题屏：选任务 -->
     <section id="screen-title" class="overlay-screen">
       <div class="title-panel">
@@ -30,7 +31,7 @@
             <div class="mc-head">
               <span class="mc-num">01</span>
               <span class="mc-tag">航线穿环</span>
-            </div>
+              </div>
             <h3>群岛邮环</h3>
             <p>依次穿过 8 个金色空中信标环，绕飞翡翠群岛后对准跑道平稳降落。</p>
             <div class="mc-best" id="best-rings">最佳成绩：尚无记录</div>
@@ -57,15 +58,21 @@
           </button>
         </div>
 
+        <div class="training-bar" aria-label="专项训练">
+          <strong>专项训练</strong>
+          <button data-practice="takeoff">01　起飞与首环</button>
+          <button data-practice="delivery">02　灯塔投放</button>
+          <button data-practice="landing">03　精准着陆</button>
+        </div>
         <div class="controls-strip">
-          <div class="ctrl-item"><kbd>W / ↑</kbd> 推杆低头 · <kbd>S / ↓</kbd> 拉杆抬头 <span class="ctrl-note">(真实杆感)</span></div>
-          <div class="ctrl-item"><kbd>A / D</kbd> 或 <kbd>← / →</kbd> 滚转转弯</div>
+          <div class="ctrl-item" data-pitch></div>
+          <div class="ctrl-item"><kbd>← / →</kbd> 滚转 · <kbd>V</kbd> 空投观察 · <kbd>P</kbd> 暂停</div>
           <div class="ctrl-item"><kbd>Shift / R</kbd> 加油门 · <kbd>Ctrl / F</kbd> 减油门 · <kbd>0-9</kbd> 快设油门</div>
-          <div class="ctrl-item"><kbd>Space</kbd> 空投补给 / 地面刹车 · <kbd>C</kbd> 追尾/座舱 · <kbd>M</kbd> 静音 · <kbd>P</kbd> 暂停</div>
+          <div class="ctrl-item"><kbd>Space</kbd> 空投补给 / 地面刹车 · <kbd>C</kbd> 追尾/座舱 · <kbd>M</kbd> 静音</div>
         </div>
 
         <div class="title-actions">
-          <button id="btn-launch" class="btn-primary" type="button">起飞执行任务 <span class="kbd-hint">ENTER</span></button>
+          <button id="btn-launch" class="btn-primary" type="button">查看任务简报 <span class="kbd-hint">ENTER</span></button>
           <label class="toggle-chip">
             <input type="checkbox" id="chk-mouse-yoke" />
             <span>启用鼠标辅助转向</span>
@@ -73,6 +80,9 @@
           <label class="toggle-chip">
             <input type="checkbox" id="chk-invert-pitch" />
             <span>反转俯仰 (↑抬头)</span>
+          </label>
+          <label class="toggle-chip">画质
+            <select id="quality"><option value="balanced">均衡</option><option value="high">精细</option><option value="low">流畅</option></select>
           </label>
         </div>
       </div>
@@ -99,9 +109,9 @@
         <h2>航程已暂停</h2>
         <label class="pause-volume">音量 <input id="pause-volume" type="range" min="0" max="1" step="0.01" value="0.42"></label>
         <div class="pause-controls">
-          <div><kbd>W / ↑</kbd> 低头 · <kbd>S / ↓</kbd> 抬头 · <kbd>A / D</kbd> 滚转</div>
+          <div data-pitch></div>
           <div><kbd>Shift / R</kbd> 加油门 · <kbd>Ctrl / F</kbd> 减油门 · <kbd>0-9</kbd> 油门档位</div>
-          <div><kbd>Space</kbd> 空投 / 刹车 · <kbd>C</kbd> 切换座舱视角 · <kbd>M</kbd> 静音</div>
+          <div><kbd>Space</kbd> 空投 / 刹车 · <kbd>C</kbd> 切换座舱视角 · <kbd>M</kbd> 静音 · <kbd>V</kbd> 空投观察</div>
         </div>
         <div class="modal-actions">
           <button id="btn-resume" class="btn-primary" type="button">继续飞行 <span class="kbd-hint">ESC</span></button>
@@ -127,10 +137,14 @@
           <div class="score-table" id="debrief-rows"></div>
           <figure class="route-card">
             <figcaption>航迹记录 / FLIGHT TRACE</figcaption>
-            <canvas id="route-map" width="238" height="156"></canvas>
+            <canvas id="route-map" width="330" height="210"></canvas>
+            <div class="replay-line"><button id="trace-play">回放</button><input id="trace" type="range" aria-label="复盘进度" min="0" value="0"></div>
+            <output id="trace-time"></output>
+            <div id="trace-event"></div>
           </figure>
         </div>
 
+        <p id="tip"></p>
         <div class="debrief-total-row">
           <div>
             <div class="total-label">总得分 TOTAL SCORE</div>
@@ -156,6 +170,19 @@
     </section>
   </div>
 
+  <script>
+    function showBootError(message) {
+      const card = document.getElementById('screen-error');
+      document.getElementById('screen-title').classList.add('hidden');
+      card.classList.remove('hidden');
+      card.querySelector('h2').textContent = '无法启动飞行';
+      card.querySelector('p').textContent = message;
+    }
+    if (location.protocol === 'file:') showBootError('请运行解压目录内的Play.html（直接双击），或在该目录执行 node serve.ts 后访问 http://127.0.0.1:8080/');
+    window.bootTimeout = setTimeout(function () {
+      if (!window.__goldenRunway && location.protocol !== 'file:') showBootError('模块加载超时，请检查解压目录是否完整并刷新页面。');
+    }, 15000);
+  </script>
   <script src="./vendor/three.min.js"></script>
   <script type="module" src="./src/main.js"></script>
 </body>
